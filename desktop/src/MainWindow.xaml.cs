@@ -120,7 +120,16 @@ public partial class MainWindow : Window
     private WinForms.ToolStripMenuItem? _trayCdToggle;
     private WinForms.ToolStripMenuItem? _trayShowAlarm;
     private WinForms.ToolStripMenuItem? _trayAlarmList;
+    private WinForms.ToolStripMenuItem? _traySedentary;
     private SettingsWindow? _settings;
+    private SedentarySettingsWindow? _sedentarySettings;
+
+    // ---- 久坐提醒 ----
+    // 状态机只有这一份，窗口只是把它的阶段画出来。悬浮窗独立于挂件：
+    // 挂件可能被收起、最小化到托盘、白天本来就不显示，到点提醒照样要弹得出来。
+    private readonly SedentaryReminder _sedentary = new();
+    private StandWindow? _standWindow;
+    private DateTime _lastSedentaryTick = DateTime.MinValue;
 
     // ---- 闹钟 ----
     private AlarmBook _alarms = new();
@@ -169,6 +178,11 @@ public partial class MainWindow : Window
         MenuHideAlarm.IsChecked = _cfg.AlarmPanelHidden;
 
         _alarms = _cfg.BuildAlarmBook();
+
+        // 久坐提醒：默认关；开启时从「现在」起算一轮，不读磁盘里的过期截止时刻。
+        _sedentary.Configure(_cfg.SedentaryEnabled, _cfg.SedentaryIntervalMinutes,
+            _cfg.SedentaryStandMinutes, DateTime.Now);
+        MenuSedentary.IsChecked = _cfg.SedentaryEnabled;
 
         SetInputText(_cd.InputText);
 
@@ -500,6 +514,13 @@ public partial class MainWindow : Window
         _alarmWindow = null;
         SaveAlarms();
 
+        // 久坐提醒的悬浮窗和设置窗都是独立窗口：主窗口关了它们不会自己关，
+        // 不显式收掉就会留下一个没有托盘图标、也退不出去的幽灵窗口。
+        try { _standWindow?.Close(); } catch { /* 已经关了 */ }
+        _standWindow = null;
+        try { _sedentarySettings?.Close(); } catch { /* 已经关了 */ }
+        _sedentarySettings = null;
+
         if (_hwnd != IntPtr.Zero)
         {
             UnregisterHotKey(_hwnd, HOTKEY_CLICKTHROUGH);
@@ -617,6 +638,10 @@ public partial class MainWindow : Window
 
         // 闹钟的到期与响铃：每帧都查一遍（200ms），错过不补的逻辑在 AlarmBook 里
         TickAlarms(now);
+
+        // 久坐提醒同理，且**必须放在下面 shouldShow 的提前返回之前**：
+        // 挂件白天自动隐藏、或被用户最小化到托盘时，到点提醒照样得弹出来。
+        TickSedentary(now);
 
         if (shouldShow && !IsVisible) Show();
         else if (!shouldShow && IsVisible) Hide();
@@ -1545,6 +1570,181 @@ public partial class MainWindow : Window
         catch { /* 气球提示失败无所谓，别影响主流程 */ }
     }
 
+    // ---- 久坐提醒 ----
+
+    /// <summary>
+    /// 每帧推一次状态机。上一帧时刻用来识别「电脑睡过 / 进程被挂起」：
+    /// 主循环正常 200ms 一跳，间隔一旦超过 <see cref="SedentaryReminder.StaleGap"/>，
+    /// 说明中间那段时间人根本不在电脑前，不该补一个提醒（纯逻辑类会静默重新起一轮）。
+    /// </summary>
+    private void TickSedentary(DateTime now)
+    {
+        DateTime? prev = _lastSedentaryTick == DateTime.MinValue ? null : _lastSedentaryTick;
+        _lastSedentaryTick = now;
+
+        switch (_sedentary.Tick(now, prev))
+        {
+            case SedentaryEvent.PromptDue:
+                ShowStandWindow();
+                break;
+            case SedentaryEvent.StandFinished:
+                CloseStandWindow();
+                SetTrayBalloon("久坐提醒", "站立完成，已开始下一轮计时");
+                break;
+            case SedentaryEvent.Rearmed:
+                // 睡眠醒来：这一轮不作数，窗口也不留着
+                CloseStandWindow();
+                break;
+        }
+
+        if (_standWindow is not null && _sedentary.Phase == SedentaryPhase.Standing)
+            _standWindow.UpdateCountdown(_sedentary.StandRemaining(now));
+    }
+
+    /// <summary>弹出（或复用）久坐提醒悬浮窗，摆在等人点「开始站立」那一态。</summary>
+    private void ShowStandWindow()
+    {
+        if (_standWindow is null || !_standWindow.IsLoaded)
+        {
+            var w = new StandWindow();
+            w.StartRequested += (_, _) => StartStanding(DateTime.Now);
+            w.SkipRequested += (_, _) => SkipStanding(DateTime.Now);
+            w.Closed += (_, _) =>
+            {
+                if (!ReferenceEquals(_standWindow, w)) return;
+                _standWindow = null;
+                _sedentary.Skip(DateTime.Now);
+            };
+            _standWindow = w;
+            w.Show();
+        }
+
+        if (_standWindow is StandWindow active && active.IsLoaded)
+        {
+            active.ShowPrompt(_sedentary.IntervalMinutes, _sedentary.StandMinutes);
+            try { active.Activate(); active.Topmost = true; } catch { /* 顶不动也不能崩 */ }
+        }
+    }
+
+    private void CloseStandWindow()
+    {
+        var window = _standWindow;
+        _standWindow = null;
+        window?.Close();
+    }
+
+    /// <summary>用户点了「开始站立」：只有这一下才让 5 分钟开始走。</summary>
+    private void StartStanding(DateTime now)
+    {
+        if (!_sedentary.StartStanding(now)) return;
+        if (_standWindow is StandWindow w && w.IsLoaded)
+        {
+            w.SetStanding(_sedentary.StandMinutes);
+            w.UpdateCountdown(_sedentary.StandRemaining(now));
+        }
+    }
+
+    /// <summary>「跳过本次」与「提前结束」共用：从当前时刻重新计一轮并收窗。</summary>
+    private void SkipStanding(DateTime now)
+    {
+        if (!_sedentary.Skip(now)) return;
+        CloseStandWindow();
+    }
+
+    /// <summary>托盘 / 右键菜单勾「久坐提醒」。默认关，勾上才从现在起算第一轮。</summary>
+    internal void SetSedentaryEnabled(bool on)
+    {
+        _cfg.SedentaryEnabled = on;
+        _lastSedentaryTick = DateTime.MinValue;   // 别让上一帧被当成「睡了很久」
+        _sedentary.Configure(on, _cfg.SedentaryIntervalMinutes, _cfg.SedentaryStandMinutes, DateTime.Now);
+        if (!on) CloseStandWindow();
+        SyncSedentaryChecks();
+        SaveConfig();
+        Refresh();
+        SetTrayBalloon("久坐提醒", on
+            ? $"已开启：每 {_sedentary.IntervalMinutes} 分钟提醒一次，站立 {_sedentary.StandMinutes} 分钟"
+            : "已关闭");
+    }
+
+    private void SyncSedentaryChecks()
+    {
+        MenuSedentary.IsChecked = _cfg.SedentaryEnabled;
+        if (_traySedentary is not null && _traySedentary.Checked != _cfg.SedentaryEnabled)
+        {
+            _suppressTrayEvent = true;
+            _traySedentary.Checked = _cfg.SedentaryEnabled;
+            _suppressTrayEvent = false;
+        }
+    }
+
+    private void MenuSedentary_Click(object sender, RoutedEventArgs e)
+        => SetSedentaryEnabled(MenuSedentary.IsChecked);
+
+    private void MenuSedentarySettings_Click(object sender, RoutedEventArgs e)
+        => OpenSedentarySettings();
+
+    /// <summary>两个时长的设置窗。非模态，改完保存立即生效并落盘。</summary>
+    internal void OpenSedentarySettings()
+    {
+        if (_sedentarySettings is not null && _sedentarySettings.IsLoaded)
+        {
+            _sedentarySettings.Activate();
+            return;
+        }
+
+        var w = new SedentarySettingsWindow(_cfg.SedentaryIntervalMinutes, _cfg.SedentaryStandMinutes)
+        {
+            Owner = IsVisible ? this : null
+        };
+        _sedentarySettings = w;
+        w.Closed += (_, _) =>
+        {
+            _sedentarySettings = null;
+            var saved = w.Result;
+            if (saved is null) return;
+            ApplySedentarySettings(saved.Value.Interval, saved.Value.Stand);
+        };
+        w.Show();
+    }
+
+    private void ApplySedentarySettings(int interval, int stand)
+    {
+        _cfg.SedentaryIntervalMinutes = interval;
+        _cfg.SedentaryStandMinutes = stand;
+        _sedentary.Configure(_cfg.SedentaryEnabled, interval, stand, DateTime.Now);
+        if (_sedentary.Phase == SedentaryPhase.Prompt)
+            _standWindow?.ShowPrompt(_sedentary.IntervalMinutes, _sedentary.StandMinutes);
+        SaveConfig();
+        Refresh();
+    }
+
+    // ---- 自检钩子：久坐提醒 ----
+
+    internal bool SedentaryPromptDue
+        => _sedentary.Phase == SedentaryPhase.Prompt;
+
+    internal bool SedentaryStanding
+        => _sedentary.Phase == SedentaryPhase.Standing;
+
+    internal bool StandWindowVisible => _standWindow is not null && _standWindow.IsLoaded;
+
+    /// <summary>自检用：按给定时刻走一帧，不依赖真实等待。</summary>
+    internal void TickSedentaryForTest(DateTime now) => TickSedentary(now);
+
+    internal void StartStandingForTest(DateTime now) => StartStanding(now);
+
+    internal void SkipStandingForTest(DateTime now) => SkipStanding(now);
+
+    internal void SetSedentaryConfigForTest(bool enabled, int interval, int stand)
+    {
+        _cfg.SedentaryEnabled = enabled;
+        _cfg.SedentaryIntervalMinutes = interval;
+        _cfg.SedentaryStandMinutes = stand;
+        _lastSedentaryTick = DateTime.MinValue;
+        _sedentary.Configure(enabled, interval, stand, DateTime.Now);
+        SyncSedentaryChecks();
+    }
+
     // ---- 自检钩子：闹钟 ----
 
     /// <summary>自检用：直接塞一批闹钟，跳过设置窗口。</summary>
@@ -1694,6 +1894,7 @@ public partial class MainWindow : Window
     {
         MenuHideScore.IsChecked = _cfg.ScoreHidden;
         MenuHideCountdown.IsChecked = _cfg.CountdownHidden;
+        MenuSedentary.IsChecked = _cfg.SedentaryEnabled;
 
         _suppressTrayEvent = true;
         if (_trayShowScore is not null) _trayShowScore.Checked = !_cfg.ScoreHidden;
@@ -2116,6 +2317,26 @@ public partial class MainWindow : Window
         menu.Items.Add(alarmList);
 
         _trayAlarmList = alarmList;
+
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+
+        // ---- 久坐提醒 ----
+        // 勾上才开始计时，默认不勾；悬浮窗只在到点后弹，平时屏幕上完全看不到它。
+        _traySedentary = new WinForms.ToolStripMenuItem("久坐提醒")
+        {
+            CheckOnClick = true,
+            Checked = _cfg.SedentaryEnabled
+        };
+        _traySedentary.CheckedChanged += (_, _) =>
+        {
+            if (_suppressTrayEvent) return;
+            SetSedentaryEnabled(_traySedentary.Checked);
+        };
+        menu.Items.Add(_traySedentary);
+
+        var sedentarySet = new WinForms.ToolStripMenuItem("久坐提醒设置…");
+        sedentarySet.Click += (_, _) => OpenSedentarySettings();
+        menu.Items.Add(sedentarySet);
 
         menu.Items.Add(new WinForms.ToolStripSeparator());
 

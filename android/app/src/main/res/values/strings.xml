@@ -144,4 +144,31 @@
     <string name="cd_ring_enabled">倒计时结束时响铃</string>
     <string name="cd_ring_hint">默认关闭，开启后使用所选闹钟铃声。从已有闹钟设定的倒计时由原闹钟响铃，不重复播放。通知中的悬浮窗开关只控制显示，计时继续；退出后台服务后，已开启的结束铃声仍由系统调度。</string>
     <string name="open_ring_page">打开完整响铃页面</string>
+
+    <!-- ============ 久坐提醒 ============ -->
+    <string name="card_sedentary">久坐提醒</string>
+    <string name="sedentary_switch">开启久坐提醒</string>
+    <string name="sedentary_hint">默认关闭。开启后每坐一段时间弹一次悬浮提醒卡，点「开始站立」才开始计站立时间，站满自动收起并开始下一轮。请保持后台服务运行；没有悬浮窗权限时会退化成通知栏提醒。</string>
+    <string name="label_sedentary_interval">提醒间隔</string>
+    <string name="label_sedentary_stand">站立时长</string>
+    <string name="sedentary_range_interval">分钟（1–240）</string>
+    <string name="sedentary_range_stand">分钟（1–60）</string>
+    <string name="sedentary_invalid_interval">「提醒间隔」要填 1–240 的整数分钟（未保存）</string>
+    <string name="sedentary_invalid_stand">「站立时长」要填 1–60 的整数分钟（未保存）</string>
+    <string name="sedentary_status_off">未开启。在上方开关或右上角菜单开启后开始计时。</string>
+    <string name="sedentary_status_on">已开启：每 %1$d 分钟提醒一次，站立 %2$d 分钟。保持后台服务运行才会到点弹窗。</string>
+    <string name="menu_sedentary_on">关闭久坐提醒</string>
+    <string name="menu_sedentary_off">开启久坐提醒</string>
+    <string name="toast_sedentary_need_service">没有悬浮窗权限，久坐提醒将走通知栏；在首页开启悬浮窗后可弹出悬浮卡</string>
+
+    <string name="sedentary_title">该站起来啦</string>
+    <string name="sedentary_prompt">已经坐了 %1$d 分钟，起来站 %2$d 分钟吧。\n点「开始站立」才开始计时。</string>
+    <string name="sedentary_standing_title">站立中</string>
+    <string name="sedentary_standing_note">站起来活动一下，%1$d 分钟后自动收起。</string>
+    <string name="btn_sedentary_start">开始站立</string>
+    <string name="btn_sedentary_skip">跳过本次</string>
+    <string name="btn_sedentary_finish">提前结束</string>
+    <string name="sedentary_notif_channel">久坐提醒</string>
+    <string name="sedentary_notif_prompt">该站起来活动一下了，点「开始站立」开始计时。</string>
+    <string name="sedentary_notif_standing">站立中，还剩 %1$s</string>
 </resources>

@@ -36,6 +36,9 @@ import com.hzy.xike.core.NightPhase
 import com.hzy.xike.core.ScoreEngine
 import com.hzy.xike.core.ScoreState
 import com.hzy.xike.core.ScoreVisual
+import com.hzy.xike.core.SedentaryEvent
+import com.hzy.xike.core.SedentaryPhase
+import com.hzy.xike.core.SedentaryReminder
 import com.hzy.xike.core.SleepRules
 import com.hzy.xike.databinding.OverlayScoreBinding
 import java.time.LocalDateTime
@@ -78,6 +81,14 @@ class OverlayService : Service() {
     /** 上一次落盘时的倒计时阶段，用来只在阶段变化时写盘（剩余时间每秒都在变）。 */
     private var lastCdPhase: CdPhase? = null
 
+    // ---- 久坐提醒 ----
+    // 状态机同样以服务为唯一拥有者；App 只改配置、只发「开始站立 / 跳过」命令。
+    private val sedentary = SedentaryReminder()
+    private val sedentaryOverlay by lazy { SedentaryOverlay(this) }
+
+    /** 上一跳的墙钟毫秒，用来识别手机休眠 / 进程挂起（0 = 首跳）。 */
+    private var lastSedentaryTickMs = 0L
+
     private var touchDownX = 0f
     private var touchDownY = 0f
     private var touchStartLpX = 0
@@ -113,6 +124,12 @@ class OverlayService : Service() {
         }
         lastCdPhase = cd.phase
 
+        // 久坐提醒不落盘阶段：服务每次起来都从「现在」重新计一轮，
+        // 隔夜 / 进程被杀后重启不会立刻补一个过期提醒。
+        sedentary.configure(
+            cfg.sedentaryEnabled, cfg.sedentaryIntervalMinutes, cfg.sedentaryStandMinutes,
+            System.currentTimeMillis(),
+        )
 
         isRunning = true
         createChannel()
@@ -198,6 +215,38 @@ class OverlayService : Service() {
                 applyAppearance()
             }
 
+            // ---- 久坐提醒：App 改了开关/时长，或用户在提醒卡上点了按钮 ----
+            ACTION_SEDENTARY_CONFIG -> {
+                val now = System.currentTimeMillis()
+                sedentary.configure(
+                    cfg.sedentaryEnabled, cfg.sedentaryIntervalMinutes, cfg.sedentaryStandMinutes, now,
+                )
+                lastSedentaryTickMs = 0L   // 别把「刚改设置」误判成睡了很久
+                when (sedentary.phase) {
+                    SedentaryPhase.Prompt -> sedentaryOverlay.showPrompt(
+                        sedentary.intervalMinutes, sedentary.standMinutes)
+                    SedentaryPhase.Standing -> sedentaryOverlay.updateCountdown(
+                        sedentary.standRemainingMs(now))
+                    else -> sedentaryOverlay.dismiss()
+                }
+                broadcastStateChanged()
+            }
+
+            ACTION_SEDENTARY_START -> {
+                val now = System.currentTimeMillis()
+                if (sedentary.startStanding(now)) {
+                    sedentaryOverlay.showStanding(
+                        sedentary.standMinutes, sedentary.standRemainingMs(now))
+                    broadcastStateChanged()
+                }
+            }
+
+            ACTION_SEDENTARY_SKIP -> {
+                if (sedentary.skip(System.currentTimeMillis())) {
+                    sedentaryOverlay.dismiss()
+                    broadcastStateChanged()
+                }
+            }
         }
 
         cfg.wantRunning = true
@@ -216,6 +265,8 @@ class OverlayService : Service() {
         cfg.saveCountdown(cd.snapshot())
 
         detachOverlay()
+        // 独立悬浮卡与兜底通知都必须收掉，否则服务退出后会留一个点不掉的窗口
+        sedentaryOverlay.dismiss()
         isRunning = false
         broadcastStateChanged()
         super.onDestroy()
@@ -245,6 +296,37 @@ class OverlayService : Service() {
 
         render(state, rules, cdState)
         updateNotification(state, cdState, rules)
+
+        // 久坐提醒的 tick 不能挂在 render 里：健康分悬浮窗可能被关掉、白天自动隐藏，
+        // 而到点提醒必须照常弹。独立的一跳，用墙钟毫秒（不是 LocalDateTime）。
+        tickSedentary(System.currentTimeMillis())
+    }
+
+    /**
+     * 每秒推一次久坐状态机。上一跳时刻用来识别手机休眠 / 进程挂起：
+     * 这时人显然没在用手机，状态机会静默重新起一轮，不补一个过期提醒。
+     */
+    private fun tickSedentary(nowMs: Long) {
+        val prev = lastSedentaryTickMs.takeIf { it > 0L }
+        lastSedentaryTickMs = nowMs
+
+        when (sedentary.tick(nowMs, prev)) {
+            SedentaryEvent.PromptDue -> {
+                sedentaryOverlay.showPrompt(sedentary.intervalMinutes, sedentary.standMinutes)
+                broadcastStateChanged()
+            }
+
+            SedentaryEvent.StandFinished, SedentaryEvent.Rearmed -> {
+                sedentaryOverlay.dismiss()
+                broadcastStateChanged()
+            }
+
+            SedentaryEvent.None -> {
+                if (sedentary.phase == SedentaryPhase.Standing) {
+                    sedentaryOverlay.updateCountdown(sedentary.standRemainingMs(nowMs))
+                }
+            }
+        }
     }
 
     private fun persistCd() {
@@ -516,14 +598,29 @@ class OverlayService : Service() {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
 
-        val ch = NotificationChannel(CHANNEL_ID, "健康分悬浮窗", NotificationManager.IMPORTANCE_LOW)
-        ch.description = "保持悬浮窗运行；可在此切换穿透或关闭悬浮窗"
-        ch.setShowBadge(false)
-        ch.enableLights(false)
-        ch.enableVibration(false)
-        nm.createNotificationChannel(ch)
+        // 两个渠道各自判断，不能「主渠道已存在就整个 return」——
+        // 那样老用户（早就有健康分渠道）永远建不出久坐提醒渠道，兜底通知静默失效。
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val ch = NotificationChannel(CHANNEL_ID, "健康分悬浮窗", NotificationManager.IMPORTANCE_LOW)
+            ch.description = "保持悬浮窗运行；可在此切换穿透或关闭悬浮窗"
+            ch.setShowBadge(false)
+            ch.enableLights(false)
+            ch.enableVibration(false)
+            nm.createNotificationChannel(ch)
+        }
+
+        if (nm.getNotificationChannel(SEDENTARY_CHANNEL_ID) == null) {
+            val ch = NotificationChannel(
+                SEDENTARY_CHANNEL_ID,
+                getString(R.string.sedentary_notif_channel),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            )
+            ch.description = "没有悬浮窗权限时，久坐提醒退化为通知栏提醒"
+            ch.setSound(null, null)      // 到点不响铃，只弹一条可操作的通知
+            ch.enableVibration(false)
+            nm.createNotificationChannel(ch)
+        }
     }
 
     private fun startForegroundWithNotification() {
@@ -669,6 +766,11 @@ class OverlayService : Service() {
         const val ACTION_CD_TOGGLE_PAUSE = "com.hzy.xike.action.CD_TOGGLE_PAUSE"
         const val ACTION_CD_RESET = "com.hzy.xike.action.CD_RESET"
 
+        const val ACTION_SEDENTARY_CONFIG = "com.hzy.xike.action.SEDENTARY_CONFIG"
+        const val ACTION_SEDENTARY_START = "com.hzy.xike.action.SEDENTARY_START"
+        const val ACTION_SEDENTARY_SKIP = "com.hzy.xike.action.SEDENTARY_SKIP"
+        const val SEDENTARY_CHANNEL_ID = "timeguard_sedentary"
+
         const val EXTRA_THROUGH = "through"
         const val EXTRA_CD_TEXT = "cdText"
         const val EXTRA_CD_ERROR = "cdError"
@@ -721,5 +823,12 @@ fun Context.toggleXikeCountdownPause() {
 
 fun Context.resetXikeCountdown() {
     val i = Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_CD_RESET)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+}
+
+/** 启动服务或刷新正在运行的久坐提醒配置。 */
+fun Context.notifySedentaryConfigChanged() {
+    val i = Intent(this, OverlayService::class.java)
+        .setAction(OverlayService.ACTION_SEDENTARY_CONFIG)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
 }

@@ -133,6 +133,20 @@ public sealed class AppConfig
     /// <summary>响铃时是否把窗口顶到最前（默认开，否则闹钟容易被别的窗口盖住）。</summary>
     public bool AlarmBringToFront { get; set; } = true;
 
+    // ---- 久坐提醒 ----
+    // 只落盘「开没开 + 两个时长」，**不落盘当前阶段与截止时刻**：
+    // 程序每次启动从当前时刻重新起一轮，隔夜开机不会立刻弹一个过期提醒，
+    // 也不会因为 config.json 里存着三小时前的截止时刻而卡在奇怪的状态。
+
+    /// <summary>托盘/右键菜单里是否开启了久坐提醒。**默认关**，用户自己去菜单勾。</summary>
+    public bool SedentaryEnabled { get; set; }
+
+    /// <summary>每坐多少分钟提醒一次。默认 60，合法区间 1–240。</summary>
+    public int SedentaryIntervalMinutes { get; set; } = SedentaryReminder.DefaultIntervalMinutes;
+
+    /// <summary>点「开始站立」后站多少分钟。默认 5，合法区间 1–60。</summary>
+    public int SedentaryStandMinutes { get; set; } = SedentaryReminder.DefaultStandMinutes;
+
     /// <summary>把落盘的闹钟读进一个 AlarmBook。</summary>
     public AlarmBook BuildAlarmBook()
     {
@@ -557,6 +571,16 @@ public sealed class AppConfig
                 r.ChainIndex = 0;
             }
         }
+
+        // ---- 久坐提醒 ----
+        // 手改 config.json 写成 0 / 负数 / 9999 时退回默认，不要静默夹到边界：
+        // 用户看到「1 分钟」或「240 分钟」并不比看到默认值更容易理解，还会以为是程序自己改的。
+        if (c.SedentaryIntervalMinutes is < SedentaryReminder.MinIntervalMinutes
+            or > SedentaryReminder.MaxIntervalMinutes)
+            c.SedentaryIntervalMinutes = SedentaryReminder.DefaultIntervalMinutes;
+        if (c.SedentaryStandMinutes is < SedentaryReminder.MinStandMinutes
+            or > SedentaryReminder.MaxStandMinutes)
+            c.SedentaryStandMinutes = SedentaryReminder.DefaultStandMinutes;
 
         return c;
     }

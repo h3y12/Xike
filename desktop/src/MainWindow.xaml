@@ -77,6 +77,10 @@
                 <Separator />
                 <MenuItem Header="闹钟设置…" Click="MenuAlarmSettings_Click" />
                 <Separator />
+                <MenuItem x:Name="MenuSedentary" Header="久坐提醒" IsCheckable="True"
+                          Click="MenuSedentary_Click" />
+                <MenuItem Header="久坐提醒设置…" Click="MenuSedentarySettings_Click" />
+                <Separator />
                 <MenuItem Header="设置…" Click="MenuSettings_Click" />
                 <MenuItem x:Name="MenuClickThrough" Header="鼠标穿透" IsCheckable="True" Click="MenuClickThrough_Click" />
                 <Separator />

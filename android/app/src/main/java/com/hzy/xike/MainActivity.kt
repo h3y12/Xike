@@ -28,6 +28,7 @@ import com.hzy.xike.core.ManualCountdown
 import com.hzy.xike.core.NightPhase
 import com.hzy.xike.core.ScoreEngine
 import com.hzy.xike.core.ScoreVisual
+import com.hzy.xike.core.SedentaryReminder
 import com.hzy.xike.core.SleepRules
 import com.hzy.xike.databinding.ActivityMainBinding
 import java.time.LocalDateTime
@@ -126,6 +127,7 @@ class MainActivity : AppCompatActivity() {
         sections = listOf(
             Section(b.sectionUsageHeader, b.sectionUsageContent),
             Section(b.sectionCountdownHeader, b.sectionCountdownContent),
+            Section(b.sectionSedentaryHeader, b.sectionSedentaryContent),
             Section(b.sectionAlarmHeader, b.sectionAlarmContent, initiallyExpanded = true),
             Section(b.sectionScheduleHeader, b.sectionScheduleContent),
             Section(b.sectionRateHeader, b.sectionRateContent),
@@ -167,17 +169,31 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         updateSectionsMenuTitle(menu.findItem(R.id.actionToggleSections))
+        // 菜单里的久坐开关标题跟着当前状态走；和设置卡里的 SwitchCompat 是同一个配置。
+        menu.findItem(R.id.actionToggleSedentary)?.setTitle(
+            if (cfg.sedentaryEnabled) R.string.menu_sedentary_on else R.string.menu_sedentary_off
+        )
         return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId != R.id.actionToggleSections) return super.onOptionsItemSelected(item)
-        val settings = settingsSections()
-        val expanded = settings.any { it.content.visibility != View.VISIBLE }
-        settings.forEach { setSectionExpanded(it, expanded) }
-        updateSectionsMenuTitle(item)
-        invalidateOptionsMenu()
-        return true
+        when (item.itemId) {
+            R.id.actionToggleSedentary -> {
+                // 走 SwitchCompat 的监听器：保存、起服务、刷菜单标题都只有一处
+                b.swSedentary.isChecked = !b.swSedentary.isChecked
+                return true
+            }
+
+            R.id.actionToggleSections -> {
+                val settings = settingsSections()
+                val expanded = settings.any { it.content.visibility != View.VISIBLE }
+                settings.forEach { setSectionExpanded(it, expanded) }
+                updateSectionsMenuTitle(item)
+                invalidateOptionsMenu()
+                return true
+            }
+        }
+        return super.onOptionsItemSelected(item)
     }
 
     override fun onResume() {
@@ -192,6 +208,9 @@ class MainActivity : AppCompatActivity() {
         CountdownScheduler.schedule(this)
         updatePermissionUi()
         updateOverlayButton()
+        updateSedentaryStatus()
+        if (cfg.sedentaryEnabled && !OverlayService.isRunning) syncSedentaryService()
+        invalidateOptionsMenu()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
     }
@@ -273,6 +292,19 @@ class MainActivity : AppCompatActivity() {
             if (suppress) return@setOnCheckedChangeListener
             cfg.notifyToggle = checked
             notifyServiceAppearance()
+        }
+
+        // ---- 久坐提醒：开关 + 两个可自由输入的分钟数 ----
+        b.swSedentary.setOnCheckedChangeListener { _, checked ->
+            if (suppress) return@setOnCheckedChangeListener
+            cfg.sedentaryEnabled = checked
+            updateSedentaryStatus()
+            invalidateOptionsMenu()
+            if (checked) askNotificationPermissionIfNeeded()
+            syncSedentaryService()
+        }
+        for (et in listOf(b.etSedentaryInterval, b.etSedentaryStand)) {
+            et.addTextChangedListener(SimpleWatcher { persistSedentary() })
         }
 
         b.etCdInput.addTextChangedListener(SimpleWatcher { cfg.cdInputText = b.etCdInput.text.toString() })
@@ -386,9 +418,65 @@ class MainActivity : AppCompatActivity() {
         b.swShowScore.isChecked = cfg.showScore
         b.swShowCountdown.isChecked = cfg.showCountdown
         b.swNotifyToggle.isChecked = cfg.notifyToggle
+        b.swSedentary.isChecked = cfg.sedentaryEnabled
+        b.etSedentaryInterval.setText(cfg.sedentaryIntervalMinutes.toString())
+        b.etSedentaryStand.setText(cfg.sedentaryStandMinutes.toString())
         suppress = false
 
         updateRulesPreview()
+        updateSedentaryStatus()
+    }
+
+    // ---------------------------------------------------------------- 久坐提醒
+
+    /** 只显示静态配置摘要。实时状态在服务的状态机里，App 不持有第二份，免得两边对不上。 */
+    private fun updateSedentaryStatus() {
+        b.tvSedentaryStatus.text = if (cfg.sedentaryEnabled) {
+            getString(
+                R.string.sedentary_status_on,
+                cfg.sedentaryIntervalMinutes, cfg.sedentaryStandMinutes,
+            )
+        } else {
+            getString(R.string.sedentary_status_off)
+        }
+    }
+
+    /**
+     * 两个输入框自由填，**整套校验通过才落盘**。
+     * 输入到一半（删成空）时不覆盖既有配置，也不静默夹到边界 —— 用户看到 1 分钟
+     * 会以为是程序自己改的。非法值只在本卡里提示，服务继续用上一份合法配置。
+     */
+    private fun persistSedentary() {
+        if (suppress) return
+        val interval = b.etSedentaryInterval.text.toString().trim().toIntOrNull()
+        val stand = b.etSedentaryStand.text.toString().trim().toIntOrNull()
+
+        val error = when {
+            interval == null || interval !in SedentaryReminder.MIN_INTERVAL_MINUTES..
+                SedentaryReminder.MAX_INTERVAL_MINUTES -> getString(R.string.sedentary_invalid_interval)
+            stand == null || stand !in SedentaryReminder.MIN_STAND_MINUTES..
+                SedentaryReminder.MAX_STAND_MINUTES -> getString(R.string.sedentary_invalid_stand)
+            else -> null
+        }
+        if (error != null) {
+            b.tvSedentaryError.text = error
+            b.tvSedentaryError.visibility = View.VISIBLE
+            return
+        }
+
+        b.tvSedentaryError.visibility = View.GONE
+        cfg.saveSedentary(cfg.sedentaryEnabled, interval!!, stand!!)
+        updateSedentaryStatus()
+        if (OverlayService.isRunning) notifySedentaryConfigChanged()
+    }
+
+    private fun syncSedentaryService() {
+        if (!OverlayService.isRunning) {
+            if (!cfg.sedentaryEnabled) return
+            if (!cfg.wantRunning) cfg.overlayVisible = false
+            if (!Settings.canDrawOverlays(this)) toast(getString(R.string.toast_sedentary_need_service))
+        }
+        notifySedentaryConfigChanged()
     }
 
     /**

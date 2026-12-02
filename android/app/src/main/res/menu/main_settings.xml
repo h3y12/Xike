@@ -2,4 +2,8 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item android:id="@+id/actionToggleSections"
         android:title="@string/expand_all_sections" app:showAsAction="always" />
+    <!-- 久坐提醒的第二个开关入口：和设置卡里的 SwitchCompat 同步，
+         标题随当前状态在「开启 / 关闭」之间切换（比勾选框在溢出菜单里更好认）。 -->
+    <item android:id="@+id/actionToggleSedentary"
+        android:title="@string/menu_sedentary_off" app:showAsAction="never" />
 </menu>

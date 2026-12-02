@@ -41,6 +41,7 @@ public static class SelfTest
         AppendConfigFileChecks(sb);
         AppendAlarmChecks(sb);
         AppendReviewRegressionChecks(sb);
+        AppendSedentaryChecks(sb);
 
         bool allPass = ReportPassed(sb.ToString());
 
@@ -1493,6 +1494,179 @@ public static class SelfTest
 
     private static string Mark(bool ok, string label, string detail)
         => (ok ? "PASS  " : "FAIL  ") + label + " → " + detail;
+
+    /// <summary>
+    /// 久坐提醒的状态机、取值校验与配置往返。全部用固定时刻快进，不真的等一小时。
+    /// 关键是三条用户需求：① 没开启/没到点绝不弹窗；② 必须手动点开始才计时；
+    /// ③ 站满自动收起并从「站立结束」重新计下一轮。
+    /// </summary>
+    private static void AppendSedentaryChecks(StringBuilder sb)
+    {
+        sb.AppendLine("\n## 久坐提醒");
+        DateTime t0 = new(2026, 9, 21, 9, 0, 0);
+
+        // ---- 默认关闭 ----
+        var off = new SedentaryReminder();
+        sb.AppendLine(Mark(off.Phase == SedentaryPhase.Disabled && !off.Enabled,
+            "默认关闭（菜单里开启才工作）", off.Phase.ToString()));
+        sb.AppendLine(Mark(off.Tick(t0.AddHours(3)) == SedentaryEvent.None,
+            "关着的时候过了三小时也不弹窗", "None"));
+
+        // ---- 开启 → 等待 → 到点弹窗 ----
+        var r = new SedentaryReminder();
+        r.Configure(true, 60, 5, t0);
+        sb.AppendLine(Mark(r.Phase == SedentaryPhase.Waiting, "开启后进入等待", r.Phase.ToString()));
+        CheckNum(sb, "默认间隔 60 分钟", (int)r.WaitRemaining(t0).TotalMinutes, 60);
+        CheckNum(sb, "默认站立 5 分钟", r.StandMinutes, 5);
+        sb.AppendLine(Mark(r.Tick(t0.AddMinutes(59)) == SedentaryEvent.None,
+            "第 59 分钟：不弹窗（没到时间就隐藏）", "None"));
+        sb.AppendLine(Mark(r.Tick(t0.AddMinutes(60)) == SedentaryEvent.PromptDue,
+            "第 60 分钟：弹悬浮窗", "PromptDue"));
+        sb.AppendLine(Mark(r.Tick(t0.AddMinutes(61)) == SedentaryEvent.None
+            && r.Phase == SedentaryPhase.Prompt,
+            "提示态不会重复弹窗、也不会自己开始计时", r.Phase.ToString()));
+        CheckNum(sb, "没点开始时站立倒计时为零", (int)r.StandRemaining(t0.AddMinutes(61)).TotalSeconds, 0);
+
+        // ---- 手动开启站立 → 5 分钟后收起 ----
+        DateTime t1 = t0.AddMinutes(60);
+        sb.AppendLine(Mark(r.StartStanding(t1), "点「开始站立」才切到站立态", r.Phase.ToString()));
+        sb.AppendLine(Mark(r.StandEndsAt == t1.AddMinutes(5), "站立截止 = 点击时刻 + 5 分钟",
+            r.StandEndsAt.ToString("HH:mm:ss")));
+        sb.AppendLine(Mark(r.Tick(t1.AddMinutes(4).AddSeconds(59)) == SedentaryEvent.None,
+            "站到 4:59 时仍不收起", r.Phase.ToString()));
+        sb.AppendLine(Mark(r.Tick(t1.AddMinutes(5)) == SedentaryEvent.StandFinished,
+            "站满 5 分钟自动收起", "StandFinished"));
+        sb.AppendLine(Mark(r.Phase == SedentaryPhase.Waiting
+            && r.NextPromptAt == t1.AddMinutes(5).AddMinutes(60),
+            "下一轮从「站立结束」起算，不把站的 5 分钟算进久坐",
+            r.NextPromptAt.ToString("HH:mm:ss")));
+        sb.AppendLine(Mark(!r.StartStanding(t1.AddMinutes(6)), "非提示态不接受再次开始", r.Phase.ToString()));
+
+        // ---- 跳过本次 ----
+        var skip = new SedentaryReminder();
+        skip.Configure(true, 60, 5, t0);
+        skip.Tick(t0.AddMinutes(60));
+        sb.AppendLine(Mark(skip.Skip(t0.AddMinutes(60))
+            && skip.Phase == SedentaryPhase.Waiting
+            && skip.NextPromptAt == t0.AddMinutes(120),
+            "跳过本次 → 从跳过时刻重新计一轮", skip.NextPromptAt.ToString("HH:mm:ss")));
+
+        // ---- 两个时长自由输入 ----
+        var custom = new SedentaryReminder();
+        custom.Configure(true, 45, 8, t0);
+        CheckNum(sb, "自定义间隔 45 分钟", (int)custom.WaitRemaining(t0).TotalMinutes, 45);
+        sb.AppendLine(Mark(custom.Tick(t0.AddMinutes(45)) == SedentaryEvent.PromptDue,
+            "自定义间隔在第 45 分钟弹窗", "PromptDue"));
+        custom.StartStanding(t0.AddMinutes(45));
+        CheckNum(sb, "自定义站立 8 分钟", (int)custom.StandRemaining(t0.AddMinutes(45)).TotalMinutes, 8);
+
+        // 提示/站立中改时长：不打断本次，新值留给下一轮
+        custom.Configure(true, 90, 10, t0.AddMinutes(46));
+        sb.AppendLine(Mark(custom.Phase == SedentaryPhase.Standing
+            && custom.StandEndsAt == t0.AddMinutes(53),
+            "站立中改时长不打断本次倒计时", custom.StandEndsAt.ToString("HH:mm:ss")));
+        custom.Tick(t0.AddMinutes(53));
+        CheckNum(sb, "新间隔在下一轮生效", (int)custom.WaitRemaining(t0.AddMinutes(53)).TotalMinutes, 90);
+        custom.Configure(false, 90, 10, t0.AddMinutes(54));
+        sb.AppendLine(Mark(custom.Phase == SedentaryPhase.Disabled
+            && custom.Tick(t0.AddHours(5)) == SedentaryEvent.None,
+            "菜单里关掉后立刻停止计时与弹窗", custom.Phase.ToString()));
+
+        // ---- 电脑睡眠 / 进程挂起 ----
+        var slept = new SedentaryReminder();
+        slept.Configure(true, 60, 5, t0);
+        sb.AppendLine(Mark(slept.Tick(t0.AddHours(2), t0) == SedentaryEvent.Rearmed
+            && slept.Phase == SedentaryPhase.Waiting
+            && slept.NextPromptAt == t0.AddHours(2).AddMinutes(60),
+            "睡眠两小时后醒来：不补弹窗，静默重新计一轮",
+            slept.NextPromptAt.ToString("HH:mm:ss")));
+        DateTime woke = t0.AddHours(2).AddMinutes(60);
+        slept.Tick(woke);
+        sb.AppendLine(Mark(slept.Tick(t0.AddHours(5), woke) == SedentaryEvent.None
+            && slept.Phase == SedentaryPhase.Prompt,
+            "已在等用户点「开始站立」时睡过：提示窗留着等人处理", slept.Phase.ToString()));
+
+        DateTime started = t0.AddHours(5);
+        slept.StartStanding(started);
+        sb.AppendLine(Mark(slept.Tick(started.AddMinutes(3), started) == SedentaryEvent.None
+            && slept.StandRemaining(started.AddMinutes(3)) == TimeSpan.FromMinutes(2),
+            "站立中短暂休眠后继续显示剩余时间", "02:00"));
+        sb.AppendLine(Mark(slept.Tick(started.AddMinutes(6), started.AddMinutes(3))
+            == SedentaryEvent.StandFinished, "休眠期间站满后收起提示", slept.Phase.ToString()));
+
+        // ---- 边界与大字 ----
+        CheckNum(sb, "间隔下界夹到 1", SedentaryReminder.ClampInterval(-3), 1);
+        CheckNum(sb, "间隔上界夹到 240", SedentaryReminder.ClampInterval(9999), 240);
+        CheckNum(sb, "站立下界夹到 1", SedentaryReminder.ClampStand(0), 1);
+        CheckNum(sb, "站立上界夹到 60", SedentaryReminder.ClampStand(999), 60);
+        CheckText(sb, "站立大字 5 分钟", SedentaryReminder.FormatClock(TimeSpan.FromMinutes(5)), "05:00");
+        CheckText(sb, "站立大字 4:59", SedentaryReminder.FormatClock(new TimeSpan(0, 4, 59)), "04:59");
+        CheckText(sb, "站立大字 1 小时", SedentaryReminder.FormatClock(TimeSpan.FromMinutes(60)), "1:00:00");
+        CheckText(sb, "负数夹成 00:00", SedentaryReminder.FormatClock(TimeSpan.FromSeconds(-3)), "00:00");
+
+        // ---- 设置窗取值（自由输入 + 严格校验）----
+        sb.AppendLine(Mark(SedentarySettingsWindow.TryBuild("45", "8", out int bi, out int bs, out _)
+            && bi == 45 && bs == 8, "设置窗自由输入 45 / 8 通过校验", bi + " / " + bs));
+        sb.AppendLine(Mark(!SedentarySettingsWindow.TryBuild("abc", "8", out _, out _, out _),
+            "非整数分钟被拦下（不静默回退）", "拒收"));
+        sb.AppendLine(Mark(!SedentarySettingsWindow.TryBuild("0", "8", out _, out _, out _),
+            "间隔 0 分钟被拦下", "拒收"));
+        sb.AppendLine(Mark(!SedentarySettingsWindow.TryBuild("60", "61", out _, out _, out _),
+            "站立超出 60 分钟被拦下", "拒收"));
+        var win = new SedentarySettingsWindow(60, 5);
+        win.LoadForTest(30, 3);
+        var saved = win.SaveForTest();
+        try { win.Close(); } catch { /* 未上屏的窗口关不掉也不影响自检 */ }
+        sb.AppendLine(Mark(saved is { } v && v.Interval == 30 && v.Stand == 3,
+            "设置窗「填值 → 保存」链路", "30 / 3"));
+
+        // ---- 配置：默认值、坏值兜底、序列化往返 ----
+        AppConfig defaults = AppConfig.FromJsonForTest("{}");
+        sb.AppendLine(Mark(!defaults.SedentaryEnabled
+            && defaults.SedentaryIntervalMinutes == 60 && defaults.SedentaryStandMinutes == 5,
+            "新配置默认关闭 + 60 / 5", defaults.SedentaryIntervalMinutes + " / " + defaults.SedentaryStandMinutes));
+        AppConfig broken = AppConfig.FromJsonForTest(
+            "{\"SedentaryIntervalMinutes\":0,\"SedentaryStandMinutes\":9999}");
+        CheckNum(sb, "手改坏的间隔回默认", broken.SedentaryIntervalMinutes, 60);
+        CheckNum(sb, "手改坏的站立回默认", broken.SedentaryStandMinutes, 5);
+        AppConfig cfg = AppConfig.FromJsonForTest(
+            "{\"SedentaryEnabled\":true,\"SedentaryIntervalMinutes\":45,\"SedentaryStandMinutes\":8}");
+        AppConfig round = AppConfig.FromJsonForTest(AppConfig.ToJsonForTest(cfg));
+        sb.AppendLine(Mark(round.SedentaryEnabled
+            && round.SedentaryIntervalMinutes == 45 && round.SedentaryStandMinutes == 8,
+            "落盘再读回：开关与两个时长不丢",
+            round.SedentaryIntervalMinutes + " / " + round.SedentaryStandMinutes));
+
+        var owner = new MainWindow();
+        owner.SetSedentaryConfigForTest(true, 60, 5);
+        DateTime due = DateTime.Now.AddMinutes(61);
+        sb.AppendLine(Mark(!owner.StandWindowVisible, "提醒到点前隐藏悬浮窗", "隐藏"));
+        owner.TickSedentaryForTest(due);
+        sb.AppendLine(Mark(owner.SedentaryPromptDue && owner.StandWindowVisible,
+            "到点显示悬浮窗并等待开始", "等待确认"));
+        owner.StartStandingForTest(due);
+        sb.AppendLine(Mark(owner.SedentaryStanding && owner.StandWindowVisible,
+            "手动开始后显示站立窗口", "站立中"));
+        owner.TickSedentaryForTest(due.AddMinutes(5));
+        sb.AppendLine(Mark(!owner.SedentaryStanding && !owner.StandWindowVisible,
+            "站满后自动收起悬浮窗", "隐藏"));
+        owner.SetSedentaryConfigForTest(false, 60, 5);
+        owner.SetSedentaryConfigForTest(true, 60, 5);
+        owner.TickSedentaryForTest(due);
+        foreach (System.Windows.Window window in System.Windows.Application.Current.Windows)
+        {
+            if (window is not StandWindow) continue;
+            window.Close();
+            break;
+        }
+        sb.AppendLine(Mark(!owner.SedentaryPromptDue && !owner.StandWindowVisible,
+            "用户直接关窗后退出提示状态", "等待下一轮"));
+        owner.Close();
+
+        // ---- 两个新窗口的真宽度（XAML 里另写一份数字时，离屏断言全绿但用户看到的是裁掉的）----
+        sb.AppendLine(StandWindow.WidthCheck());
+        sb.AppendLine(SedentarySettingsWindow.WidthCheck());
+    }
 
     private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 }

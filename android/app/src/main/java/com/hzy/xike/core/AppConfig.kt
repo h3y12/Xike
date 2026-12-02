@@ -85,6 +85,42 @@ class AppConfig(context: Context) {
         get() = prefs.getBoolean(KEY_WANT_RUNNING, false)
         set(v) = prefs.edit().putBoolean(KEY_WANT_RUNNING, v).apply()
 
+    // ---- 久坐提醒 ----
+    // 字段名与桌面版 config.json 的 Sedentary* 一一对应。
+    // 同样**只存开关和两个时长**，不存阶段/截止时刻：服务每次启动从当前时刻重新起一轮。
+
+    /** 菜单/设置页里是否开启了久坐提醒。**默认关**。 */
+    var sedentaryEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SEDENTARY_ENABLED, false)
+        set(v) = prefs.edit().putBoolean(KEY_SEDENTARY_ENABLED, v).apply()
+
+    /** 每坐多少分钟提醒一次，1–240，默认 60。读出来不合法就回默认（不静默夹到边界）。 */
+    var sedentaryIntervalMinutes: Int
+        get() {
+            val v = prefs.getInt(KEY_SEDENTARY_INTERVAL, SedentaryReminder.DEFAULT_INTERVAL_MINUTES)
+            return if (v in SedentaryReminder.MIN_INTERVAL_MINUTES..SedentaryReminder.MAX_INTERVAL_MINUTES) v
+            else SedentaryReminder.DEFAULT_INTERVAL_MINUTES
+        }
+        set(v) = prefs.edit().putInt(KEY_SEDENTARY_INTERVAL, SedentaryReminder.clampInterval(v)).apply()
+
+    /** 站立多少分钟，1–60，默认 5。读出来不合法就回默认。 */
+    var sedentaryStandMinutes: Int
+        get() {
+            val v = prefs.getInt(KEY_SEDENTARY_STAND, SedentaryReminder.DEFAULT_STAND_MINUTES)
+            return if (v in SedentaryReminder.MIN_STAND_MINUTES..SedentaryReminder.MAX_STAND_MINUTES) v
+            else SedentaryReminder.DEFAULT_STAND_MINUTES
+        }
+        set(v) = prefs.edit().putInt(KEY_SEDENTARY_STAND, SedentaryReminder.clampStand(v)).apply()
+
+    /** 一次事务写完三个字段，避免开关刚打开、时长还没落盘的中间态。 */
+    fun saveSedentary(enabled: Boolean, interval: Int, stand: Int) {
+        prefs.edit()
+            .putBoolean(KEY_SEDENTARY_ENABLED, enabled)
+            .putInt(KEY_SEDENTARY_INTERVAL, SedentaryReminder.clampInterval(interval))
+            .putInt(KEY_SEDENTARY_STAND, SedentaryReminder.clampStand(stand))
+            .apply()
+    }
+
     // ---- 悬浮窗位置（像素，-1 表示还没摆过）----
     var overlayX: Int
         get() = prefs.getInt(KEY_X, -1)
@@ -310,6 +346,9 @@ class AppConfig(context: Context) {
         private const val KEY_SHOW_COUNTDOWN = "showCountdown"
         private const val KEY_NOTIFY_TOGGLE = "notifyToggle"
         private const val KEY_WANT_RUNNING = "wantRunning"
+        private const val KEY_SEDENTARY_ENABLED = "sedentaryEnabled"
+        private const val KEY_SEDENTARY_INTERVAL = "sedentaryIntervalMinutes"
+        private const val KEY_SEDENTARY_STAND = "sedentaryStandMinutes"
         private const val KEY_X = "overlayX"
         private const val KEY_Y = "overlayY"
         private const val KEY_CD_INPUT = "cdInputText"
