@@ -114,7 +114,8 @@ dist\Xike.exe
 | `StatusMidText` | string | `"头发要紧，睡觉！"` | 中分档（60–79）的状态文字 |
 | `StatusLowText` | string | `"不睡等死吧你！！！"` | 低分档（<60）的状态文字 |
 | `CdInput` | string | `""` | 倒计时输入框里上次填的文字（重启后回显） |
-| `CdMode` | string | `""` | 倒计时模式：`ClockTime`（到钟点）/ `Duration`（N 分钟后），空 = 没设 |
+| `CdClockInput` | bool? | `null` | 点击输入框左侧按钮切换。时长下 `4:30` 和 `4.5` 均为 4 分 30 秒，时刻下 `4:30` 表示凌晨 4 点半。纯数字 1–3 位为分钟，4 位为时刻。 |
+| `CdMode` | string | `""` | 倒计时模式：`ClockTime`（到钟点）/ `Duration`（时长，可精确到秒），空 = 没设 |
 | `CdClockTicks` | long | `0` | 钟点模式的「目标时刻」时间戳（ticks） |
 | `CdDurationTicks` | long | `0` | 时长模式的时长（ticks） |
 | `CdDeadline` | string | `""` | 绝对截止时刻（ISO8601，如 `2026-09-21T23:30:00`）；程序没开的时段也照常计入 |

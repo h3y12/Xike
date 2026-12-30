@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Windows.Media;
 
 namespace Xike;
@@ -85,32 +86,52 @@ public sealed class Countdown
 
     /// <summary>
     /// 认这些写法：
-    ///  · 23:00 / 23:00:30 / 23   → 到那个钟点（已过则顺延到明天）
+    ///  · 23:00 / 23:00:30 / 2300   → 到那个钟点（已过则顺延到明天）
     ///  · 45m / 45分钟 / 2h       → 时长模式
-    ///  · 纯数字 &gt; 23           → 分钟数（45 就是 45 分钟）
+    ///  · 1–3 位纯数字           → 分钟数（45 就是 45 分钟）
     /// </summary>
-    public static bool TryParse(string? text, DateTime now, out CountdownPlan plan, out string error)
+    public static bool TryParse(string? text, DateTime now, out CountdownPlan plan, out string error, bool clockInput = true)
     {
         plan = null!;
         error = string.Empty;
 
         if (string.IsNullOrWhiteSpace(text))
         {
-            error = "先填一个时间：23:00 表示到点，45m 表示 45 分钟后。";
+            error = "先填一个时间：2300 表示到 23:00，45m 表示 45 分钟后。";
             return false;
         }
 
         string raw = text.Trim();
         string s = raw.Replace('：', ':')
-                     .Replace('．', ':')
-                     .Replace('。', ':')
+                     .Replace('．', '.')
+                     .Replace('。', '.')
                      .Replace("分钟", "m")
                      .Replace("分", "m")
                      .Replace("小时", "h")
                      .Replace("钟头", "h")
                      .Replace(" ", string.Empty);
 
-        // ---- 时刻模式：带冒号，或 0–23 的纯数字（与原程序「只填小时也认」一致）----
+        if (!clockInput && s.Contains(':'))
+        {
+            var parts = System.Text.RegularExpressions.Regex.Match(s, "^([0-9]{1,4}):([0-5][0-9])$");
+            if (!parts.Success)
+            {
+                error = "时长请填分:秒，例如 4:30，秒数应在 00–59 之间。";
+                return false;
+            }
+            return BuildSeconds(int.Parse(parts.Groups[1].Value) * 60 + int.Parse(parts.Groups[2].Value), now, out plan, out error);
+        }
+        if (System.Text.RegularExpressions.Regex.IsMatch(s, "^[0-9]+[.][0-9]{1,6}[mM]?$"))
+        {
+            if (!decimal.TryParse(s.TrimEnd('m', 'M'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal mins)
+                || mins > MaxDurationMinutes)
+            {
+                error = "最长 24 小时。";
+                return false;
+            }
+            return BuildSeconds((int)Math.Round(mins * 60, MidpointRounding.AwayFromZero), now, out plan, out error);
+        }
+        if (s.Length == 4 && s.All(char.IsAsciiDigit)) s = s.Insert(2, ":");
         if (s.Contains(':'))
         {
             if (!SleepRules.TryParseHm(s, out TimeSpan target))
@@ -145,28 +166,10 @@ public sealed class Countdown
 
         if (unit == '\0')
         {
-            // 纯数字：0–23 当整点，>23 当分钟数。
-            //
-            // ⚠️ 下界必须写出来。写成 `n <= 23` 的话，负数会掉进 `new TimeSpan(n, 0, 0)`：
-            // int.TryParse 认得 "-1"、"-2147483648"，而 TimeSpan 的小时参数只允许 ±23，
-            // 于是用户在倒计时框里敲一个 "-1" 就能让程序当场抛 ArgumentOutOfRangeException。
-            if (n < 0)
+            if (digits.Length > 3 || !digits.All(char.IsAsciiDigit))
             {
-                error = "「" + raw + "」不能是负数，按 23:00 或 45m 这样填。";
+                error = "请用 1–3 位数字表示分钟，或输入四位时间，如 2300。";
                 return false;
-            }
-
-            if (n <= 23)
-            {
-                var t = new TimeSpan(n, 0, 0);
-                plan = new CountdownPlan
-                {
-                    Mode = CountdownMode.ClockTime,
-                    ClockTarget = t,
-                    Duration = DeadlineFor(t, now) - now,
-                    Label = "到 " + HmOrHms(t) + " 为止"
-                };
-                return true;
             }
             return BuildDuration(n, raw, now, out plan, out error);
         }
@@ -177,9 +180,10 @@ public sealed class Countdown
             return BuildDuration(n * 60, raw, now, out plan, out error);
         }
 
+        if (unit == 's' || unit == '秒') return BuildSeconds(n, now, out plan, out error);
         if (unit == 'm') return BuildDuration(n, raw, now, out plan, out error);
 
-        error = "「" + raw + "」的单位只认 m（分钟）和 h（小时）。";
+        error = "「" + raw + "」的单位可用 s（秒）、m（分钟）或 h（小时）。";
         return false;
     }
 
@@ -194,12 +198,24 @@ public sealed class Countdown
             return false;
         }
 
-        var d = TimeSpan.FromMinutes(minutes);
+        return BuildSeconds(minutes * 60, now, out plan, out error);
+    }
+
+    private static bool BuildSeconds(int seconds, DateTime now, out CountdownPlan plan, out string error)
+    {
+        plan = null!;
+        error = string.Empty;
+        if (seconds < 1 || seconds > MaxDurationMinutes * 60)
+        {
+            error = "时长应在 1 秒至 24 小时之间。";
+            return false;
+        }
+        var d = TimeSpan.FromSeconds(seconds);
         plan = new CountdownPlan
         {
             Mode = CountdownMode.Duration,
             Duration = d,
-            Label = "到 " + (now + d).ToString("HH:mm", CultureInfo.InvariantCulture) + " 结束"
+            Label = "到 " + HmOrHms((now + d).TimeOfDay) + " 结束"
         };
         return true;
     }
@@ -228,7 +244,7 @@ public sealed class Countdown
             {
                 Mode = CountdownMode.Duration,
                 Duration = plan.Duration,
-                Label = "到 " + _deadline.ToString("HH:mm", CultureInfo.InvariantCulture) + " 结束"
+                Label = "到 " + HmOrHms(_deadline.TimeOfDay) + " 结束"
             };
         }
 
@@ -275,7 +291,7 @@ public sealed class Countdown
             {
                 Mode = CountdownMode.Duration,
                 Duration = _plan.Duration,
-                Label = "到 " + _deadline.ToString("HH:mm", CultureInfo.InvariantCulture) + " 结束"
+                Label = "到 " + HmOrHms(_deadline.TimeOfDay) + " 结束"
             };
         }
 
@@ -336,7 +352,7 @@ public sealed class Countdown
 
         return phase switch
         {
-            CountdownPhase.Idle => "23:00 到点 / 45m 计时",
+            CountdownPhase.Idle => "2300 到点 / 45 分钟",
             CountdownPhase.Paused => "已暂停 · " + basis,
             CountdownPhase.Finished => basis + " · 已到点",
             // 时刻模式在跑的时候说清「不能暂停」，免得用户找不到暂停按钮还以为是漏了
@@ -421,10 +437,9 @@ public sealed class Countdown
             Duration = m == CountdownMode.Duration ? span : TimeSpan.Zero,
             Label = m == CountdownMode.ClockTime
                 ? "到 " + HmOrHms(clock) + " 为止"
-                : "到 " + _deadline.ToString("HH:mm", CultureInfo.InvariantCulture) + " 结束"
+                : "到 " + HmOrHms(_deadline.TimeOfDay) + " 结束"
         };
 
-        // ---- 时刻模式：目标就是那个钟点，落盘的截止点要按钟点校准 ----
         if (m == CountdownMode.ClockTime)
         {
             // 已经到过点了就还是到点。不加这一步的话，第二天早上打开程序会把

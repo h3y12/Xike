@@ -1,6 +1,7 @@
 package com.hzy.xike
 
 import android.app.AlarmManager
+import com.hzy.xike.core.Alarm
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -18,7 +19,7 @@ object AlarmScheduler {
 
     fun schedule(context: Context, now: LocalDateTime = LocalDateTime.now()): Boolean {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val book = AppConfig(context).loadAlarms()
+        val book = AppConfig(context).loadAlarms(now)
         val prefs = context.getSharedPreferences(AppConfig.PREFS_NAME, Context.MODE_PRIVATE)
         val pendingMillis = prefs.getLong("pendingAlarmAt", 0)
         val pendingIds = prefs.getStringSet("pendingAlarmIds", emptySet()).orEmpty()
@@ -27,7 +28,7 @@ object AlarmScheduler {
         // Opening settings at the firing minute must not cancel an in-flight delivery
         // and replace it with tomorrow's occurrence.
         val awaitingDelivery = pendingMillis > 0 && !now.isBefore(pendingAt) &&
-            !now.isAfter(pendingAt.plusSeconds(90)) &&
+            !now.isAfter(pendingAt.plusSeconds(Alarm.DELIVERY_GRACE_SECONDS)) &&
             prefs.getString("lastAlarmDelivery", "") != signature &&
             book.all.any { it.id in pendingIds && it.nextRingAfter(pendingAt.minusSeconds(1)) == pendingAt }
         val next = if (awaitingDelivery) pendingAt else book.nextRing(now)

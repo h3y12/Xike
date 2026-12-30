@@ -61,6 +61,18 @@ public static class SelfTest
     {
         sb.AppendLine("\n## 发布前审查回归");
         DateTime due = new(2026, 10, 11, 8, 0, 0);
+        foreach (string input in new[] { "1315", "13:15", "13：15" })
+            sb.AppendLine(Mark(Alarm.TryParseTimeText(input, out TimeSpan parsed, out _)
+                && parsed == new TimeSpan(13, 15, 0), "闹钟输入", input));
+        foreach (string invalid in new[] { "2400", "1360" })
+            sb.AppendLine(Mark(!Alarm.TryParseTimeText(invalid, out _, out _), "拒绝非法时间", invalid));
+        var retained = new AlarmBook();
+        retained.Add(new Alarm { Id = "keep", TimeOfDay = due.TimeOfDay, DeleteAfterRing = false });
+        retained.ConsumeOccurrence(retained.DueBetween(due.AddSeconds(-1), due).Single().Alarm);
+        var config = new AppConfig();
+        config.CaptureAlarms(retained);
+        var restored = config.BuildAlarmBook();
+        CheckNum(sb, "一次闹钟保留但关闭，重载后隔天不响", restored.DueBetween(due, due.AddDays(1)).Count, 0);
         var live = new AlarmBook();
         live.Add(new Alarm { Id = "daily", TimeOfDay = due.TimeOfDay, Repeat = AlarmRepeat.Daily });
         CheckNum(sb, "休眠一小时不补响", live.DueBetween(due.AddSeconds(-1), due.AddHours(1)).Count, 0);
@@ -383,10 +395,13 @@ public static class SelfTest
             ("23:00",    true,  "标准写法"),
             ("23:00:30", true,  "带秒"),
             ("23：00",   true,  "全角冒号"),
-            ("23",       true,  "纯数字 ≤23 当整点"),
-            ("21",       true,  "今天 21:00 已过 → 顺延到明天"),
-            ("0",        true,  "顺延到明天零点"),
-            ("45",       true,  "纯数字 >23 当分钟数"),
+            ("23",       true,  "23 分钟"),
+            ("21",       true,  "21 分钟"),
+            ("0",        false, "零分钟无效"),
+            ("0000",     true,  "午夜"),
+            ("2360",     false, "分钟越界"),
+            ("2300",     true,  "四位时间点"),
+            ("45",       true,  "45 分钟"),
             ("24",       true,  "24 分钟"),
             ("45m",      true,  "分钟"),
             ("45分钟",   true,  "中文单位"),
@@ -401,12 +416,24 @@ public static class SelfTest
             ("23:70",    false, "分钟超过 59"),
             ("-1",       false, "负数（曾会算出过去时刻的截止点）"),
             ("-24",      false, "负数小时（曾会算出 -1 天的截止点）"),
-            ("-0",       true,  "负零 = 0（int 没有负零，与 \"0\" 同义）"),
+            ("-0",       false,  "负零 = 0（int 没有负零，与 \"0\" 同义）"),
             ("-2147483648", false, "int 最小值（曾必抛 ArgumentOutOfRangeException）"),
             ("-1m",      false, "负数分钟"),
             ("-2h",      false, "负数小时")
         };
 
+        foreach (var (input, seconds) in new[] { ("4:30", 270), ("4.5", 270), ("30s", 30), ("0:05", 5), ("0.5", 30) })
+            sb.AppendLine(Mark(Countdown.TryParse(input, t0, out var parsedSeconds, out _, false)
+                && parsedSeconds.Mode == CountdownMode.Duration && parsedSeconds.Duration.TotalSeconds == seconds, "分秒时长", input));
+        sb.AppendLine(Mark(Countdown.TryParse("4:30", t0, out var clock430, out _, true)
+            && clock430.ClockTarget == new TimeSpan(4, 30, 0)
+            && !Countdown.TryParse("4:60", t0, out _, out _, false)
+            && !Countdown.TryParse("0:00", t0, out _, out _, false), "切换时刻及分秒校验", "4:30"));
+        sb.AppendLine(Mark(Countdown.TryParse("23", t0, out var minutes, out _)
+            && minutes.Mode == CountdownMode.Duration && minutes.Duration == TimeSpan.FromMinutes(23)
+            && Countdown.TryParse("2300", t0, out var clock, out _)
+            && clock.Mode == CountdownMode.ClockTime && clock.ClockTarget == TimeSpan.FromHours(23),
+            "短数字按分钟，四位按时间点", "23 / 2300"));
         foreach (var c in cases)
         {
             bool accepted = Countdown.TryParse(c.Text, t0, out CountdownPlan plan, out string err);

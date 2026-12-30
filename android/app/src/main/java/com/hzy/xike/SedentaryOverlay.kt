@@ -216,6 +216,6 @@ internal class SedentaryOverlay(private val context: Context) {
 
     companion object {
         /** 与常驻前台通知（1001）分开，收起时只 cancel 这一条。 */
-        const val NOTIFICATION_ID = 1002
+        const val NOTIFICATION_ID = 1003
     }
 }

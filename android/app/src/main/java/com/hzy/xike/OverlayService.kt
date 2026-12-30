@@ -160,6 +160,7 @@ class OverlayService : Service() {
                     cfg.cdSourceAlarmId = alarm.id
                     cfg.cdSessionId = java.util.UUID.randomUUID().toString()
                     cfg.cdInputText = alarm.timeText
+                    cfg.cdClockInput = true
                     cd.startUntil(next)
                     persistCd()
                     broadcastCdResult(null)
@@ -185,7 +186,7 @@ class OverlayService : Service() {
             ACTION_CD_START -> {
                 val text = intent.getStringExtra(EXTRA_CD_TEXT) ?: cfg.cdInputText
                 cfg.cdInputText = text
-                when (val r = ManualCountdown.tryParse(text, LocalDateTime.now())) {
+                when (val r = ManualCountdown.tryParse(text, LocalDateTime.now(), intent.getBooleanExtra("clockInput", cfg.cdClockInput))) {
                     is CdParse.Ok -> {
                         cfg.cdSourceAlarmId = ""
                         cfg.cdSessionId = java.util.UUID.randomUUID().toString()
@@ -809,10 +810,11 @@ fun Context.setXikeThrough(through: Boolean) {
 }
 
 /** 让服务开始一次手动倒计时；文本解析失败时服务会广播回来原因。 */
-fun Context.startXikeCountdown(text: String) {
+fun Context.startXikeCountdown(text: String, clockInput: Boolean = true) {
     val i = Intent(this, OverlayService::class.java)
         .setAction(OverlayService.ACTION_CD_START)
         .putExtra(OverlayService.EXTRA_CD_TEXT, text)
+        .putExtra("clockInput", clockInput)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
 }
 

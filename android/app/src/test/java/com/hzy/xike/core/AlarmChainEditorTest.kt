@@ -5,6 +5,42 @@ import org.junit.Test
 import java.time.LocalTime
 
 class AlarmChainEditorTest {
+    @Test fun missedOneShotNeverMovesToTheNextDay() {
+        val now = java.time.LocalDateTime.of(2026, 12, 16, 23, 55)
+        val due = now.plusMinutes(10)
+        val alarm = Alarm("once", timeOfDay = due.toLocalTime()).resolveOnce(now)
+        assertEquals(due, alarm.nextRingAfter(now))
+        assertNull(alarm.nextRingAfter(due))
+        assertTrue(alarm.resolveOnce(due.plusSeconds(90)).enabled)
+        val missed = alarm.resolveOnce(due.plusSeconds(91))
+        assertFalse(missed.enabled)
+        assertNull(missed.nextRingAfter(due.plusDays(1)))
+        assertEquals(due.plusDays(1), missed.copy(enabled = true).resolveOnce(due.plusHours(2)).nextRingAfter(due))
+        assertFalse(alarm.copy(onceDate = null).resolveOnce(due.plusDays(1), due).enabled)
+        assertEquals(due.plusDays(1), alarm.copy(repeat = AlarmRepeat.DAILY).nextRingAfter(due))
+        val record = AlarmStore.Record(id = "once", at = "00:05", onceDate = "2026-12-17")
+        assertEquals(record, AlarmStore.parse(AlarmStore.serialize(listOf(record))).single())
+    }
+
+    @Test fun disabledOnceOnlyRearmsOnActualTimeChange() {
+        val book = AlarmBook()
+        val once = book.addManual(LocalTime.NOON, "测试", AlarmRepeat.ONCE, emptySet(), false)
+        book.setEnabledFromSettings(once.id, false)
+        val off = book.find(once.id)!!
+        assertTrue(book.mergeEditorChanges(off, off.copy(label = "改名")))
+        assertNull(book.nextRing(java.time.LocalDateTime.of(2026, 12, 16, 11, 0)))
+        val at = LocalTime.of(13, 15)
+        for (text in listOf("1315", "13:15", "13：15")) assertEquals(at, Alarm.parseAlarmTime(text))
+        for (text in listOf("2400", "1360", "", "13:1")) assertNull(Alarm.parseAlarmTime(text))
+        assertTrue(book.mergeEditorChanges(off, off.copy(timeOfDay = at)))
+        val due = java.time.LocalDateTime.of(2026, 12, 16, 13, 15)
+        assertEquals(due, book.nextRing(due.minusMinutes(1)))
+        book.consumeOccurrence(book.dueBetween(due.minusSeconds(1), due).single().alarm)
+        assertFalse(book.find(once.id)!!.enabled)
+        assertNull(book.nextRing(due))
+        assertTrue(book.dueBetween(due, due.plusDays(1)).isEmpty())
+    }
+
     private fun chain(book: AlarmBook) = book.addChain(
         AlarmChainSpec(startAt = LocalTime.of(23, 50), count = 3, intervalMinutes = 5), "起床", "a")
 

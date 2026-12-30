@@ -185,6 +185,7 @@ public partial class MainWindow : Window
         MenuSedentary.IsChecked = _cfg.SedentaryEnabled;
 
         SetInputText(_cd.InputText);
+        SetClockInput(_cfg.CdClockInput ?? (_cd.InputText.Contains(':') || _cd.InputText.Contains('：')));
 
         // 兜底：点击进了窗口但窗口没被激活时，键盘焦点进不来（光标会闪，字打不进去）。
         // WM_MOUSEACTIVATE 已经在消息层拦了一道，这里再保证一次。
@@ -882,7 +883,7 @@ public partial class MainWindow : Window
 
             a.Enabled = !a.Enabled;
             _alarmUiSignature = string.Empty;   // 逼下一次刷新重建
-            SaveAlarmsSoon();
+            SaveAlarms();
             ApplyAlarmState(DateTime.Now);
         };
 
@@ -1061,6 +1062,20 @@ public partial class MainWindow : Window
 
     // ---- 倒计时交互（替代原 C 程序里「敲 0 结束 / 敲 1 重来」）----
 
+    private void SetClockInput(bool clock)
+    {
+        _cfg.CdClockInput = clock;
+        CdModeButton.Content = clock ? "时刻" : "时长";
+    }
+
+    private void CdMode_Click(object sender, RoutedEventArgs e)
+    {
+        SetClockInput(_cfg.CdClockInput != true);
+        _cdError = string.Empty;
+        Refresh();
+        CdInput.Focus();
+    }
+
     private void CdPrimary_Click(object sender, RoutedEventArgs e) => CdPrimaryAction();
 
     private void CdReset_Click(object sender, RoutedEventArgs e) => CdResetAction();
@@ -1107,13 +1122,14 @@ public partial class MainWindow : Window
     private bool TryStartFromInput(DateTime now)
     {
         _countdownEditing = true;
-        if (!Countdown.TryParse(CdInput.Text, now, out CountdownPlan plan, out string err))
+        if (!Countdown.TryParse(CdInput.Text, now, out CountdownPlan plan, out string err, _cfg.CdClockInput == true))
         {
             _cdError = err;
             return false;
         }
 
         _cdError = string.Empty;
+        SetClockInput(plan.Mode == CountdownMode.ClockTime);
         _cd.InputText = CdInput.Text.Trim();
         _cd.Start(plan, now);
         _countdownEditing = false;
@@ -1188,6 +1204,7 @@ public partial class MainWindow : Window
         }
 
         _cdError = string.Empty;
+        SetClockInput(false);
         _cd.InputText = minutes.ToString() + "m";
         SetInputText(_cd.InputText);
         _cd.Start(plan, now);
@@ -1507,7 +1524,7 @@ public partial class MainWindow : Window
                 if (_suppressTrayEvent) return;
                 captured.Enabled = item.Checked;
                 _alarmUiSignature = string.Empty;
-                SaveAlarmsSoon();
+                SaveAlarms();
                 Refresh();
             };
             _trayAlarmList.DropDownItems.Add(item);
@@ -2046,6 +2063,7 @@ public partial class MainWindow : Window
         DateTime now = DateTime.Now;
         (string Mode, long ClockTicks, long DurationTicks, string Deadline, string Phase, long PausedTicks) keep = _cd.Snapshot();
         string keepInput = _cd.InputText;
+        bool keepClockInput = _cfg.CdClockInput == true;
 
         // 起一次倒计时会把「倒计时块收起/白天钉住」这两个开关翻掉，跑完一并还原
         bool keepHidden = _cfg.CountdownHidden;
@@ -2081,6 +2099,7 @@ public partial class MainWindow : Window
 
             // 3.5) 到点式（填钟点）：不该给暂停。按钮收起来、状态不被停住、小字写明「不可暂停」
             string clock = now.AddMinutes(90).ToString("HH:mm", CultureInfo.InvariantCulture);
+            SetClockInput(true);
             SetInputText(clock);
             CdPrimaryAction();
             bool clockRun = _cd.Phase == CountdownPhase.Running && !_cd.PauseAllowed;
@@ -2154,6 +2173,7 @@ public partial class MainWindow : Window
             sb.Append('\n').Append(_cd.Phase == CountdownPhase.Running
                 && Math.Abs(_cd.Peek(DateTime.Now).Remaining.TotalSeconds - 480) < 2 ? "PASS" : "FAIL")
               .Append("  暂停时输入8m → 开始：重新计满8分钟");
+            SetClockInput(true);
             SetInputText(clock);
             DateTime clockTarget = DateTime.Today + TimeSpan.Parse(clock, CultureInfo.InvariantCulture);
             if (clockTarget <= DateTime.Now) clockTarget = clockTarget.AddDays(1);
@@ -2176,6 +2196,7 @@ public partial class MainWindow : Window
             _cd.Restore(keep.Mode, keep.ClockTicks, keep.DurationTicks, keep.Deadline, keep.Phase, keep.PausedTicks, now);
             _cd.InputText = keepInput ?? string.Empty;
             SetInputText(_cd.InputText);
+            SetClockInput(keepClockInput);
             _cdError = string.Empty;
             _cfg.CountdownHidden = keepHidden;
             _cfg.CountdownPinned = keepPinned;

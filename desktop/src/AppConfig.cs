@@ -102,6 +102,7 @@ public sealed class AppConfig
 
     // ---- 倒计时（落盘，重启后接着走）----
 
+    public bool? CdClockInput { get; set; }
     public string CdInput { get; set; } = string.Empty;
     public string CdMode { get; set; } = string.Empty;
     public long CdClockTicks { get; set; }

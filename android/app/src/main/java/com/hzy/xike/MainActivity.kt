@@ -23,6 +23,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.hzy.xike.core.AppConfig
+import com.hzy.xike.core.CdMode
+import com.hzy.xike.core.CdParse
 import com.hzy.xike.core.CdPhase
 import com.hzy.xike.core.ManualCountdown
 import com.hzy.xike.core.NightPhase
@@ -307,7 +309,17 @@ class MainActivity : AppCompatActivity() {
             et.addTextChangedListener(SimpleWatcher { persistSedentary() })
         }
 
-        b.etCdInput.addTextChangedListener(SimpleWatcher { cfg.cdInputText = b.etCdInput.text.toString() })
+        fun selectMode(clock: Boolean) {
+            b.cdModes.check(if (clock) R.id.cdClock else R.id.cdDuration)
+            b.etCdInput.setHint(if (clock) R.string.hint_cd_clock else R.string.hint_cd_input)
+            cfg.cdClockInput = clock
+        }
+        selectMode(cfg.cdClockInput)
+        b.cdModes.setOnCheckedChangeListener { _, id -> selectMode(id == R.id.cdClock) }
+        b.etCdInput.addTextChangedListener(SimpleWatcher {
+            val input = b.etCdInput.text.toString()
+            cfg.cdInputText = input
+        })
 
         // ---- 手动倒计时三颗按钮：状态机在服务里，这里只发命令 ----
         b.btnCdStart.setOnClickListener {
@@ -315,7 +327,9 @@ class MainActivity : AppCompatActivity() {
             cfg.cdInputText = text
             if (!ensureServiceForCd()) return@setOnClickListener
             // Android creates the service before delivering its ordered start commands.
-            startXikeCountdown(text)
+            val parsed = ManualCountdown.tryParse(text, LocalDateTime.now(), b.cdClock.isChecked)
+            if (parsed is CdParse.Ok) selectMode(parsed.plan.mode == CdMode.ClockTime)
+            startXikeCountdown(text, b.cdClock.isChecked)
         }
 
         b.btnCdToggle.setOnClickListener {
@@ -347,6 +361,7 @@ class MainActivity : AppCompatActivity() {
                 }.toTypedArray()) { _, which ->
                     if (ensureServiceForCd()) {
                         val alarm = choices[which].first
+                        selectMode(true)
                         b.etCdInput.setText(alarm.timeText)
                         ContextCompat.startForegroundService(this, Intent(this, OverlayService::class.java)
                             .setAction(OverlayService.ACTION_CD_FROM_ALARM).putExtra(OverlayService.EXTRA_ALARM_ID, alarm.id))

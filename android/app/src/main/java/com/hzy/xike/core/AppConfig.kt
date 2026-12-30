@@ -3,6 +3,10 @@ package com.hzy.xike.core
 import com.hzy.xike.LegacyIdentity
 import android.content.Context
 import android.content.SharedPreferences
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * 配置持久化。
@@ -133,6 +137,10 @@ class AppConfig(context: Context) {
     // ---- 手动倒计时 ----
 
     /** 倒计时输入框里的原文，落盘后下次打开 App 还在。 */
+    var cdClockInput: Boolean
+        get() = prefs.getBoolean("cdClockInput", ':' in cdInputText || '：' in cdInputText)
+        set(v) = prefs.edit().putBoolean("cdClockInput", v).apply()
+
     var cdInputText: String
         get() = prefs.getString(KEY_CD_INPUT, "")!!
         set(v) = prefs.edit().putString(KEY_CD_INPUT, v).apply()
@@ -145,6 +153,7 @@ class AppConfig(context: Context) {
         mode = prefs.getString(KEY_CD_MODE, "")!!,
         clockTarget = prefs.getString(KEY_CD_CLOCK, "")!!,
         durationMinutes = prefs.getInt(KEY_CD_DURATION, 0),
+        extraSeconds = prefs.getInt("cdExtraSeconds", 0),
         deadline = prefs.getString(KEY_CD_DEADLINE, "")!!,
         phase = prefs.getString(KEY_CD_PHASE, CdPhase.Idle.name)!!,
         pausedSeconds = prefs.getLong(KEY_CD_PAUSED, 0L),
@@ -157,6 +166,7 @@ class AppConfig(context: Context) {
             .putString(KEY_CD_MODE, s.mode)
             .putString(KEY_CD_CLOCK, s.clockTarget)
             .putInt(KEY_CD_DURATION, s.durationMinutes)
+            .putInt("cdExtraSeconds", s.extraSeconds)
             .putString(KEY_CD_DEADLINE, s.deadline)
             .putString(KEY_CD_PHASE, s.phase)
             .putLong(KEY_CD_PAUSED, s.pausedSeconds)
@@ -278,16 +288,23 @@ class AppConfig(context: Context) {
         set(v) = prefs.edit().putBoolean(KEY_ALARM_VIBRATE, v).apply()
 
     /** 把闹钟列表读进一个 AlarmBook。读不出来的记录跳过，不让 App 起不来。 */
-    fun loadAlarms(): AlarmBook {
+    fun loadAlarms(now: LocalDateTime = LocalDateTime.now()): AlarmBook {
         val book = AlarmBook()
+        val pendingIds = prefs.getStringSet("pendingAlarmIds", emptySet()).orEmpty()
+        val pending = prefs.getLong("pendingAlarmAt", 0L).takeIf { it > 0 }?.let {
+            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime()
+        }
+        var changed = false
         for (rec in AlarmStore.parse(alarmRecords)) {
             val at = SleepRules.tryParseHm(rec.at) ?: continue
-            book.add(
-                Alarm(
+            val date = rec.onceDate.takeIf { it.isNotBlank() }?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+            val original = Alarm(
                     id = rec.id.ifEmpty { Alarm.newId() },
                     label = rec.label,
                     timeOfDay = at,
-                    enabled = rec.on,
+                    enabled = rec.on && (rec.repeat != "once" || rec.onceDate.isBlank() || date != null),
                     repeat = when (rec.repeat) {
                         "daily" -> AlarmRepeat.DAILY
                         "weekly" -> AlarmRepeat.WEEKLY
@@ -298,16 +315,22 @@ class AppConfig(context: Context) {
                     chainId = rec.chain,
                     chainIndex = rec.chainIndex,
                     chainIntervalMinutes = rec.chainIntervalMinutes,
-                ),
-            )
+                    onceDate = date,
+                )
+            val resolved = original.resolveOnce(now, pending?.takeIf { rec.id in pendingIds })
+            if (resolved != original || rec.id.isEmpty() || resolved.enabled != rec.on) changed = true
+            book.add(resolved)
         }
         book.normalizeAll()
+        if (changed) saveAlarms(book, now = now)
         return book
     }
 
     /** 把 AlarmBook 写回 prefs。 */
-    fun saveAlarms(book: AlarmBook) {
-        val records = book.sorted().map {
+    fun saveAlarms(book: AlarmBook, delivery: String? = null, now: LocalDateTime = LocalDateTime.now()) {
+        val records = book.sorted().map { alarm ->
+            val it = alarm.resolveOnce(now)
+            if (it != alarm) book.add(it)
             AlarmStore.Record(
                 id = it.id,
                 at = it.timeText,
@@ -323,9 +346,12 @@ class AppConfig(context: Context) {
                 chain = it.chainId,
                 chainIndex = it.chainIndex,
                 chainIntervalMinutes = it.chainIntervalMinutes,
+                onceDate = it.onceDate?.toString().orEmpty(),
             )
         }
-        alarmRecords = AlarmStore.serialize(records)
+        val update = prefs.edit().putString(KEY_ALARMS, AlarmStore.serialize(records))
+        if (delivery == null) update.apply()
+        else update.putString("lastAlarmDelivery", delivery).commit()
     }
 
     companion object {
@@ -391,6 +417,7 @@ object AlarmStore {
         val chain: String = "",
         val chainIndex: Int = 0,
         val chainIntervalMinutes: Int = 0,
+        val onceDate: String = "",
     )
 
     fun serialize(records: List<Record>): String =
@@ -400,7 +427,7 @@ object AlarmStore {
                 if (r.on) "1" else "0",
                 r.repeat, r.days,
                 if (r.deleteAfterRing) "1" else "0",
-                r.chain, r.chainIndex.toString(), r.chainIntervalMinutes.toString(),
+                r.chain, r.chainIndex.toString(), r.chainIntervalMinutes.toString(), r.onceDate,
             ).joinToString(SEP.toString())
         }
 
@@ -425,6 +452,7 @@ object AlarmStore {
                 deleteAfterRing = f.getOrElse(6) { "1" } != "0",
                 chain = f.getOrElse(7) { "" },
                 chainIndex = f.getOrElse(8) { "0" }.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                onceDate = f.getOrElse(10) { "" },
                 chainIntervalMinutes = f.getOrElse(9) { "0" }.toIntOrNull()?.takeIf { it in 1..AlarmChainSpec.MAX_INTERVAL_MINUTES } ?: 0,
             )
         }

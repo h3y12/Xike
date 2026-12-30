@@ -29,6 +29,7 @@ public partial class AlarmWindow : Window
 
     /// <summary>正在编辑的草稿。窗口里所有增删都改它，点保存才交出去。</summary>
     private readonly AlarmBook _book = new();
+    private readonly Dictionary<string, string> _timeInputs = new();
 
     /// <summary>当前显示的是"起床闹钟"页吗（决定渲染哪一列）。</summary>
     private bool _wakeTab;
@@ -180,15 +181,17 @@ public partial class AlarmWindow : Window
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // 时间：生效黑字（浅底）、不生效浅灰字 —— 用户明确要求的判据
-        var time = new TextBlock
+        var time = new TextBox
         {
-            Text = a.TimeText,
+            Style = (Style)FindResource("Box"),
+            ToolTip = "输入 1315 或 13:15，修改时间会自动开启此闹钟",
+            Text = _timeInputs.GetValueOrDefault(a.Id, a.TimeText),
             FontFamily = new FontFamily("Segoe UI"),
-            FontSize = 20,
+            FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             Foreground = a.Enabled ? OnText : OffText,
             VerticalAlignment = VerticalAlignment.Center,
-            MinWidth = 62
+            Width = 76
         };
         Grid.SetColumn(time, 0);
 
@@ -216,6 +219,22 @@ public partial class AlarmWindow : Window
                 : new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
             VerticalAlignment = VerticalAlignment.Center,
             MinWidth = 48
+        };
+        time.GotKeyboardFocus += (_, _) => time.SelectAll();
+        time.TextChanged += (_, _) =>
+        {
+            _timeInputs[a.Id] = time.Text;
+            if (!Alarm.TryParseTimeText(time.Text, out TimeSpan at, out _) || at == a.TimeOfDay) return;
+            // 等完整输入后再启用，避免把输入中的半个钟点当成修改。
+            string input = time.Text.Trim().Replace('：', ':');
+            if (!(input.Length == 4 && input.All(char.IsAsciiDigit)) &&
+                !(input.Contains(':') && input.Split(':').Last().Length == 2)) return;
+            a.TimeOfDay = at;
+            a.Enabled = true;
+            toggle.Content = "已开";
+            toggle.Background = new SolidColorBrush(Color.FromArgb(0x4D, 0x5D, 0xCA, 0xA5));
+            time.Foreground = OnText;
+            desc.Foreground = HintText;
         };
         toggle.Click += (_, _) =>
         {
@@ -429,6 +448,22 @@ public partial class AlarmWindow : Window
 
     private void BtnSave_Click(object sender, RoutedEventArgs e)
     {
+        foreach (Alarm alarm in _book.Items)
+        {
+            if (!_timeInputs.TryGetValue(alarm.Id, out string? input)) continue;
+            if (!Alarm.TryParseTimeText(input, out TimeSpan at, out string error))
+            {
+                TabWake.IsChecked = alarm.ChainId.Length > 0;
+                TabNormal.IsChecked = alarm.ChainId.Length == 0;
+                ShowError(error);
+                return;
+            }
+            if (at != alarm.TimeOfDay)
+            {
+                alarm.TimeOfDay = at;
+                alarm.Enabled = true;
+            }
+        }
         _book.NormalizeAll();
         Result = _book;
         Close();

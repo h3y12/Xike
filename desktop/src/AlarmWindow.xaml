@@ -220,7 +220,7 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Style="{StaticResource Lbl}" Text="时间" Margin="0,0,10,0" />
-                                    <TextBox Grid.Column="1" x:Name="TxtNewTime" Style="{StaticResource Box}"
+                                    <TextBox Grid.Column="1" x:Name="TxtNewTime" ToolTip="输入 1315 或 13:15" Style="{StaticResource Box}"
                                              Width="72" HorizontalAlignment="Left" Text="07:00" />
                                 </Grid>
 

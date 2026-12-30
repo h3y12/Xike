@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace Xike;
 
@@ -222,9 +223,12 @@ public sealed class Alarm
             error = "时间不能为空，按 06:30 这样填。";
             return false;
         }
+        text = text.Trim();
+        if (text.Length is 3 or 4 && text.All(char.IsAsciiDigit))
+            text = text.Insert(text.Length - 2, ":");
         if (!SleepRules.TryParseHm(text, out TimeSpan ts))
         {
-            error = "「" + text.Trim() + "」读不出来，按 06:30 这样填（24 小时制）。";
+            error = "「" + text.Trim() + "」读不出来，请输入 0630 或 06:30（24 小时制）。";
             return false;
         }
         result = new TimeSpan(ts.Hours, ts.Minutes, 0);

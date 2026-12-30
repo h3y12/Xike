@@ -24,8 +24,11 @@
     <string name="label_status_mid">中分（60–79）</string>
     <string name="label_status_low">低分（&lt;60）</string>
 
-    <string name="label_cd_hint">填 23:00 走到那个钟点；填 45m 或 2h 计一段时间。与健康分无关，纯粹是个计时器。</string>
-    <string name="hint_cd_input">23:00 或 45m</string>
+    <string name="label_cd_hint">时长可填 4:30、4.5（均为 4 分 30 秒）或 30s。时刻可填 23:00 或 23:00:30。纯数字 1–3 位为分钟，4 位为时刻。</string>
+    <string name="cd_duration">时长</string>
+    <string name="cd_clock">时刻</string>
+    <string name="hint_cd_clock">时:分，如 23:00</string>
+    <string name="hint_cd_input">分:秒，如 4:30 或 4.5</string>
 
     <string name="label_opacity">透明度</string>
     <string name="label_through">点击穿透</string>
@@ -171,4 +174,8 @@
     <string name="sedentary_notif_channel">久坐提醒</string>
     <string name="sedentary_notif_prompt">该站起来活动一下了，点「开始站立」开始计时。</string>
     <string name="sedentary_notif_standing">站立中，还剩 %1$s</string>
+    <string name="alarm_time_hint">闹钟时间</string>
+    <string name="alarm_pick_time">选择时间</string>
+    <string name="alarm_time_format">24 小时制，可输入 1315 或 13:15</string>
+    <string name="alarm_time_invalid">请填写有效时间，如 1315 或 13:15</string>
 </resources>

@@ -53,6 +53,9 @@ data class Alarm(
 
     /** 保存单成员连锁组的间隔；0 表示旧数据，由相邻成员推断。 */
     val chainIntervalMinutes: Int = 0,
+
+    /** 仅一次的本地到期日，保存或重新开启时确定。 */
+    val onceDate: LocalDate? = null,
 ) {
     /** 连锁本身已经安排后续提醒，包括最后一个成员也不再额外延迟。 */
     val canSnooze: Boolean get() = chainId.isEmpty()
@@ -98,6 +101,8 @@ data class Alarm(
      */
     fun nextRingAfter(after: LocalDateTime): LocalDateTime? {
         if (!enabled) return null
+        if (repeat == AlarmRepeat.ONCE && onceDate != null)
+            return onceDate.atTime(at).takeIf { it > after }
 
         // 从"今天"试到第 8 天，足够覆盖 WEEKLY 全部 7 种星期几
         for (offset in 0..7) {
@@ -112,7 +117,28 @@ data class Alarm(
         return null
     }
 
+    /** 重排和重启保留原日期，过期后只关闭，不补排到下一天。 */
+    fun resolveOnce(now: LocalDateTime, legacyDue: LocalDateTime? = null): Alarm {
+        if (!enabled || repeat != AlarmRepeat.ONCE)
+            return if (onceDate == null) this else copy(onceDate = null)
+        val date = onceDate ?: legacyDue?.takeIf { it.toLocalTime() == at }?.toLocalDate()
+            ?: if (at > now.toLocalTime()) now.toLocalDate() else now.toLocalDate().plusDays(1)
+        if (now > date.atTime(at).plusSeconds(DELIVERY_GRACE_SECONDS))
+            return copy(enabled = false, onceDate = null)
+        return if (onceDate == date) this else copy(onceDate = date)
+    }
+
     companion object {
+        const val DELIVERY_GRACE_SECONDS = 90L
+
+        fun parseAlarmTime(text: String): LocalTime? {
+            val value = text.trim().replace('：', ':')
+            if (!value.matches(Regex("[0-9]{1,2}:?[0-9]{2}"))) return null
+            val hour = value.dropLast(2).removeSuffix(":").toInt()
+            val minute = value.takeLast(2).toInt()
+            return if (hour in 0..23 && minute in 0..59) LocalTime.of(hour, minute) else null
+        }
+
         /**
          * 一天的起点设在凌晨四点，而不是零点。
          * 理由：设成 0 点的话，「今晚 01:30 睡」和「明晚 23:00 睡」会被排到列表首尾两端，
@@ -441,6 +467,7 @@ class AlarmBook {
             id = Alarm.newId(),
             label = if (a.label.isBlank()) "稍后提醒" else "${a.label}（稍后）",
             timeOfDay = later,
+            onceDate = now.plusMinutes(m.toLong()).toLocalDate(),
             enabled = true,
             repeat = AlarmRepeat.ONCE,
             deleteAfterRing = true,
@@ -581,6 +608,8 @@ class AlarmBook {
         val shift = java.time.Duration.between(original.at, edited.at).toMinutes()
         for (current in targets) {
             add(current.copy(
+                onceDate = if (moveTime) null else current.onceDate,
+                enabled = current.enabled || (moveTime && beforeById[current.id]?.enabled == false),
                 label = if (rename) edited.label else current.label,
                 timeOfDay = if (moveTime) current.at.plusMinutes(shift) else current.timeOfDay,
                 repeat = if (changeSchedule) edited.repeat else current.repeat,
@@ -606,7 +635,13 @@ class AlarmBook {
         val first = merged.first()
         val resized = (0 until count).map { i ->
             val member = merged.getOrNull(i) ?: first.copy(id = Alarm.newId(), enabled = merged.any { it.enabled })
-            member.copy(timeOfDay = first.at.plusMinutes(i.toLong() * intervalMinutes), chainIndex = i + 1, chainIntervalMinutes = intervalMinutes).normalized()
+            val newTime = first.at.plusMinutes(i.toLong() * intervalMinutes)
+            member.copy(
+                timeOfDay = newTime,
+                onceDate = member.onceDate.takeIf { i < merged.size && newTime == member.at },
+                chainIndex = i + 1,
+                chainIntervalMinutes = intervalMinutes,
+            ).normalized()
         }
         items.removeAll { it.chainId == original.chainId }
         items += resized

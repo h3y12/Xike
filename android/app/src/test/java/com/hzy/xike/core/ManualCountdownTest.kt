@@ -41,6 +41,20 @@ class ManualCountdownTest {
     /** RGB → 不透明 ARGB。颜色断言一律用它，别直接写 6 位十六进制（那等于 alpha=0）。 */
     private fun argb(rgb: Int): Int = (0xFF shl 24) or rgb
 
+    @Test fun secondsAndInputModes() {
+        for ((text, seconds) in listOf("4:30" to 270, "4.5" to 270, "0:05" to 5, "30s" to 30, "0.5" to 30, "30秒" to 30)) {
+            val plan = (ManualCountdown.tryParse(text, now, false) as CdParse.Ok).plan
+            val c = ManualCountdown()
+            c.start(plan, now)
+            val restored = ManualCountdown()
+            restored.restore(c.snapshot(), now)
+            assertEquals(Duration.ofSeconds(seconds.toLong()), restored.tick(now).remaining)
+        }
+        assertEquals(LocalTime.of(4, 30), parse("4:30").clockTarget)
+        for (text in listOf("4:60", "0:00", "0s", "1440:01", "1440.1"))
+            assertTrue(ManualCountdown.tryParse(text, now, false) is CdParse.Err)
+    }
+
     private fun parse(text: String, at: LocalDateTime = now): CdPlan {
         val r = ManualCountdown.tryParse(text, at)
         assertTrue("「$text」应该解析成功，实际是 $r", r is CdParse.Ok)
@@ -102,8 +116,11 @@ class ManualCountdownTest {
     }
 
     @Test
-    fun plainNumberUpTo23_isAnHour() {
-        val p = parse("23")
+    fun compactTimeAndMinutes() {
+        for (n in listOf(1, 23, 999)) assertEquals(n, parse(n.toString()).durationMinutes)
+        for (bad in listOf("0", "2360", "2400", "00001")) assertTrue(parseError(bad).isNotEmpty())
+        assertEquals(LocalTime.of(0, 5), parse("0005").clockTarget)
+        val p = parse("2300")
         assertEquals(CdMode.ClockTime, p.mode)
         assertEquals(LocalTime.of(23, 0), p.clockTarget)
     }
@@ -149,8 +166,9 @@ class ManualCountdownTest {
 
     /** `-0` 在 int 里就是 0，与 `"0"` 同义（不是负数）。两端行为要一致。 */
     @Test
-    fun negativeZero_meansMidnight() {
-        val plan = parse("-0")
+    fun midnightRequiresFourDigits() {
+        assertTrue(parseError("-0").isNotEmpty())
+        val plan = parse("0000")
         assertEquals(CdMode.ClockTime, plan.mode)
         assertEquals(LocalTime.MIDNIGHT, plan.clockTarget)
     }

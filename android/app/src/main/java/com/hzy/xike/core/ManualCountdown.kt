@@ -31,6 +31,7 @@ data class CdPlan(
     val clockTarget: LocalTime = LocalTime.MIDNIGHT,
     /** [CdMode.Duration] 的分钟数。 */
     val durationMinutes: Int = 0,
+    val extraSeconds: Int = 0,
     /** 界面上那行小字，说明这次在数什么。 */
     val label: String = "",
 )
@@ -52,6 +53,7 @@ data class CdSnapshot(
     /** HH:mm:ss */
     val clockTarget: String = "",
     val durationMinutes: Int = 0,
+    val extraSeconds: Int = 0,
     /** ISO 本地日期时间 */
     val deadline: String = "",
     val phase: String = CdPhase.Idle.name,
@@ -104,12 +106,12 @@ class ManualCountdown {
         deadline = if (p.mode == CdMode.ClockTime) {
             deadlineFor(p.clockTarget, now)
         } else {
-            now.plusMinutes(p.durationMinutes.toLong())
+            now.plusMinutes(p.durationMinutes.toLong()).plusSeconds(p.extraSeconds.toLong())
         }
 
         // 时长模式的说明文字里带结束钟点，这里以真实截止点为准再写一次
         if (p.mode == CdMode.Duration) {
-            plan = p.copy(label = "到 " + hm(deadline) + " 结束")
+            plan = p.copy(label = "到 " + hmOrHms(deadline.toLocalTime()) + " 结束")
         }
 
         pausedRemaining = Duration.ZERO
@@ -153,7 +155,7 @@ class ManualCountdown {
         // 暂停会把截止点整体往后推（暂停多久就推多久），继续以后必须重写一次，
         // 否则小字还显示着「到 20:45 结束」，而真实截止点已经变成 20:55。
         plan = plan?.let { p ->
-            if (p.mode == CdMode.Duration) p.copy(label = "到 " + hm(deadline) + " 结束") else p
+            if (p.mode == CdMode.Duration) p.copy(label = "到 " + hmOrHms(deadline.toLocalTime()) + " 结束") else p
         }
 
         phase = CdPhase.Running
@@ -191,7 +193,7 @@ class ManualCountdown {
         val basis = plan?.label ?: ""
         val separator = if (multiline) "\n" else " · "
         return when {
-            phase == CdPhase.Idle -> "23:00 到点 / 45m 计时"
+            phase == CdPhase.Idle -> "2300 到点 / 45 分钟"
             phase == CdPhase.Paused -> "已暂停$separator$basis"
             phase == CdPhase.Finished -> "$basis${separator}已到点"
             // 时刻模式在跑的时候说清「不能暂停」，免得用户找不到暂停按钮还以为是漏了
@@ -208,6 +210,7 @@ class ManualCountdown {
             mode = p.mode.name,
             clockTarget = hmsFull(p.clockTarget),
             durationMinutes = p.durationMinutes,
+            extraSeconds = p.extraSeconds,
             deadline = if (deadline == LocalDateTime.MIN) "" else deadline.toString(),
             phase = phase.name,
             // 整秒与纳秒分开存。只存整秒会把 59.5s 截成 59s，恢复后虽然还剩 0.5s
@@ -227,7 +230,8 @@ class ManualCountdown {
         val m = runCatching { CdMode.valueOf(s.mode) }.getOrNull() ?: return
         val restoredPhase = runCatching { CdPhase.valueOf(s.phase) }.getOrNull() ?: return
         if (restoredPhase == CdPhase.Idle) return
-        if (m == CdMode.Duration && s.durationMinutes !in 1..MAX_DURATION_MINUTES) return
+        if (m == CdMode.Duration && (s.extraSeconds !in 0..59 ||
+                s.durationMinutes * 60L + s.extraSeconds !in 1L..MAX_DURATION_MINUTES * 60L)) return
 
         val target = SleepRules.tryParseHm(s.clockTarget) ?: LocalTime.MIDNIGHT
         val storedDeadline = runCatching { LocalDateTime.parse(s.deadline) }.getOrNull()
@@ -239,10 +243,11 @@ class ManualCountdown {
             mode = m,
             clockTarget = if (m == CdMode.ClockTime) target else LocalTime.MIDNIGHT,
             durationMinutes = if (m == CdMode.Duration) s.durationMinutes else 0,
+            extraSeconds = if (m == CdMode.Duration) s.extraSeconds else 0,
             label = if (m == CdMode.ClockTime) {
                 "到 " + hmOrHms(target) + " 为止"
             } else {
-                "到 " + hm(parsedDeadline) + " 结束"
+                "到 " + hmOrHms(parsedDeadline.toLocalTime()) + " 结束"
             },
         )
 
@@ -314,27 +319,41 @@ class ManualCountdown {
 
         /**
          * 认这些写法：
-         *  · 23:00 / 23:00:30 / 23   → 到那个钟点（已过则顺延到明天）
+         *  · 23:00 / 23:00:30 / 2300   → 到那个钟点（已过则顺延到明天）
          *  · 45m / 45分钟 / 2h       → 时长模式
-         *  · 纯数字 &gt; 23           → 分钟数（45 就是 45 分钟）
+         *  · 1–3 位纯数字           → 分钟数（45 就是 45 分钟）
          */
-        fun tryParse(text: String?, now: LocalDateTime): CdParse {
+        fun tryParse(text: String?, now: LocalDateTime, clockInput: Boolean = true): CdParse {
             if (text.isNullOrBlank()) {
-                return CdParse.Err("先填一个时间：23:00 表示到点，45m 表示 45 分钟后。")
+                return CdParse.Err("先填一个时间：2300 表示到 23:00，45m 表示 45 分钟后。")
             }
 
             val raw = text.trim()
-            val s = raw
+            var s = raw
                 .replace('：', ':')
-                .replace('．', ':')
-                .replace('。', ':')
+                .replace('．', '.')
+                .replace('。', '.')
                 .replace("分钟", "m")
                 .replace("分", "m")
                 .replace("小时", "h")
                 .replace("钟头", "h")
                 .replace(" ", "")
 
-            // ---- 时刻模式：带冒号 ----
+            val minuteSecond = Regex("([0-9]{1,4}):([0-9]{2})").matchEntire(s)
+            if (!clockInput && ':' in s) {
+                val parts = minuteSecond ?: return CdParse.Err("时长请填分:秒，例如 4:30。")
+                val seconds = parts.groupValues[2].toInt()
+                if (seconds > 59) return CdParse.Err("秒数应在 00–59 之间。")
+                return buildSeconds(parts.groupValues[1].toInt() * 60 + seconds, now)
+            }
+            if (Regex("[0-9]+[.][0-9]{1,6}[mM]?").matches(s)) {
+                val minutes = s.trimEnd('m', 'M').toDouble()
+                if (minutes > MAX_DURATION_MINUTES) return CdParse.Err("最长 24 小时。")
+                return buildSeconds((minutes * 60 + 0.5).toInt(), now)
+            }
+            if (s.length == 4 && s.all { it in '0'..'9' })
+                s = s.take(2) + ":" + s.takeLast(2)
+
             if (s.contains(':')) {
                 val target = SleepRules.tryParseHm(s)
                     ?: return CdParse.Err("「$raw」读不出来，按 23:00 或 23:00:30 这样填。")
@@ -359,19 +378,9 @@ class ManualCountdown {
                 ?: return CdParse.Err("「$raw」读不出来，按 23:00 或 45m 这样填。")
 
             if (unit == '\u0000') {
-                // 纯数字：≤23 当整点，>23 当分钟数
-                if (n in 0..23) {
-                    val t = LocalTime.of(n, 0)
-                    return CdParse.Ok(
-                        CdPlan(
-                            mode = CdMode.ClockTime,
-                            clockTarget = t,
-                            label = "到 " + hmOrHms(t) + " 为止",
-                        ),
-                    )
-                }
-                if (n > 23) return buildDuration(n, raw, now)
-                return CdParse.Err("「$raw」读不出来，按 23:00 或 45m 这样填。")
+                if (digits.length !in 1..3 || !digits.all { it in '0'..'9' })
+                    return CdParse.Err("请用 1–3 位数字表示分钟，或输入四位时间，如 2300。")
+                return buildDuration(n, raw, now)
             }
 
             if (unit == 'h') {
@@ -379,20 +388,27 @@ class ManualCountdown {
                 return buildDuration(n * 60, raw, now)
             }
 
+            if (unit == 's' || unit == '秒') return buildSeconds(n, now)
             if (unit == 'm') return buildDuration(n, raw, now)
 
-            return CdParse.Err("「$raw」的单位只认 m（分钟）和 h（小时）。")
+            return CdParse.Err("「$raw」的单位可用 s（秒）、m（分钟）或 h（小时）。")
         }
 
         private fun buildDuration(minutes: Int, raw: String, now: LocalDateTime): CdParse {
             if (minutes < 1 || minutes > MAX_DURATION_MINUTES) {
                 return CdParse.Err("「$raw」换算成 $minutes 分钟，超出 1 分钟–24 小时的可用范围。")
             }
+            return buildSeconds(minutes * 60, now)
+        }
+
+        private fun buildSeconds(seconds: Int, now: LocalDateTime): CdParse {
+            if (seconds !in 1..MAX_DURATION_MINUTES * 60) return CdParse.Err("时长应在 1 秒至 24 小时之间。")
             return CdParse.Ok(
                 CdPlan(
                     mode = CdMode.Duration,
-                    durationMinutes = minutes,
-                    label = "到 " + hm(now.plusMinutes(minutes.toLong())) + " 结束",
+                    durationMinutes = seconds / 60,
+                    extraSeconds = seconds % 60,
+                    label = "到 " + hmOrHms(now.plusSeconds(seconds.toLong()).toLocalTime()) + " 结束",
                 ),
             )
         }

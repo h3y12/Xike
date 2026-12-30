@@ -216,7 +216,13 @@ class AlarmCard(
         db.etEditChainCount.doAfterTextChanged { updateEditChainPreview() }
         updateEditChainPreview()
 
-        db.btnAlarmTime.text = hm(picked)
+        db.etAlarmTime.setText(hm(picked))
+        db.etAlarmTime.doAfterTextChanged {
+            val parsed = Alarm.parseAlarmTime(it.toString()) ?: return@doAfterTextChanged
+            picked = parsed
+            db.etAlarmTime.error = null
+            updateEditChainPreview()
+        }
         db.etAlarmLabel.setText(existing?.label ?: "")
 
         when (existing?.repeat ?: AlarmRepeat.DAILY) {
@@ -259,8 +265,7 @@ class AlarmCard(
                 activity,
                 { _, h, m ->
                     picked = LocalTime.of(h, m)
-                    db.btnAlarmTime.text = hm(picked)
-                    updateEditChainPreview()
+                    db.etAlarmTime.setText(hm(picked))
                 },
                 picked.hour,
                 picked.minute,
@@ -282,6 +287,11 @@ class AlarmCard(
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                picked = Alarm.parseAlarmTime(db.etAlarmTime.text.toString()) ?: run {
+                    db.etAlarmTime.error = activity.getString(R.string.alarm_time_invalid)
+                    db.etAlarmTime.requestFocus()
+                    return@setOnClickListener
+                }
                 val days = dayButtons
                     .filterKeys { db.tgAlarmDays.findViewById<MaterialButton>(it).isChecked }
                     .values.toSet()
@@ -366,7 +376,13 @@ class AlarmCard(
         val db = DialogAlarmChainBinding.inflate(activity.layoutInflater)
         var start: LocalTime = LocalTime.of(6, 30)
 
-        db.btnChainStart.text = hm(start)
+        db.etChainStart.setText(hm(start))
+        db.etChainStart.doAfterTextChanged {
+            val parsed = Alarm.parseAlarmTime(it.toString()) ?: return@doAfterTextChanged
+            start = parsed
+            db.etChainStart.error = null
+            refreshChainPreview(db, start)
+        }
         db.etChainInterval.setText(DEFAULT_INTERVAL.toString())
         db.etChainCount.setText(DEFAULT_COUNT.toString())
         db.swChainWeekdays.isChecked = true
@@ -376,8 +392,7 @@ class AlarmCard(
                 activity,
                 { _, h, m ->
                     start = LocalTime.of(h, m)
-                    db.btnChainStart.text = hm(start)
-                    refreshChainPreview(db, start)
+                    db.etChainStart.setText(hm(start))
                 },
                 start.hour,
                 start.minute,
@@ -400,6 +415,11 @@ class AlarmCard(
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                start = Alarm.parseAlarmTime(db.etChainStart.text.toString()) ?: run {
+                    db.etChainStart.error = activity.getString(R.string.alarm_time_invalid)
+                    db.etChainStart.requestFocus()
+                    return@setOnClickListener
+                }
                 val interval = db.etChainInterval.text.toString().trim().toIntOrNull()
                 val count = db.etChainCount.text.toString().trim().toIntOrNull()
 

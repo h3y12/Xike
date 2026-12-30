@@ -53,7 +53,7 @@ class AlarmRingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // System wake-up starts a foreground service; promote it before opening the audio file.
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(ringer.current, intent?.action == ACTION_FIRE || intent?.action == ACTION_COUNTDOWN),
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(ringer.current, intent?.action == ACTION_COUNTDOWN),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
         when (intent?.action) {
             ACTION_FIRE -> acceptDelivery(intent)
@@ -86,16 +86,21 @@ class AlarmRingService : Service() {
         val prefs = getSharedPreferences(AppConfig.PREFS_NAME, MODE_PRIVATE)
         val signature = "$millis:${ids.sorted().joinToString(",") }"
         if (prefs.getString("lastAlarmDelivery", "") == signature) return
+        if (now.isBefore(due)) {
+            AlarmScheduler.schedule(this, now)
+            return
+        }
+        val pendingAt = prefs.getLong("pendingAlarmAt", 0L)
+        if (pendingAt != 0L && pendingAt != millis) return
         val book = cfg.loadAlarms()
         val firings = book.all.filter { it.id in ids && it.enabled && it.nextRingAfter(due.minusSeconds(1)) == due }
             .map { AlarmFiring(it, due, book.isLastInChain(it)) }
         if (firings.isEmpty()) { AlarmScheduler.schedule(this); return }
-        prefs.edit().putString("lastAlarmDelivery", signature).commit()
         firings.forEach { book.consumeOccurrence(it.alarm) }
-        cfg.saveAlarms(book)
+        cfg.saveAlarms(book, signature)
         AlarmScheduler.schedule(this, now)
         // An outdated delivery must not revive a consumed one-shot or ring hours late.
-        if (now.isBefore(due) || now.isAfter(due.plusSeconds(90))) return
+        if (now.isAfter(due.plusSeconds(Alarm.DELIVERY_GRACE_SECONDS))) return
         ringer.accept(firings, now, cfg.alarmRingSeconds)
     }
 

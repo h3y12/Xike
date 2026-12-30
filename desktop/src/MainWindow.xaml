@@ -151,7 +151,10 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBox x:Name="CdInput"
+                    <DockPanel>
+                        <Button x:Name="CdModeButton" Style="{StaticResource MiniBtn}" Background="#385DCAA5"
+                                Content="时长" Click="CdMode_Click" Margin="0,0,5,0" ToolTip="点击切换时长与时刻" />
+                        <TextBox x:Name="CdInput"
                              Height="28"
                              HorizontalAlignment="Stretch"
                              FontFamily="Segoe UI, Microsoft YaHei UI"
@@ -166,7 +169,8 @@
                              HorizontalContentAlignment="Center"
                              TextChanged="CdInput_TextChanged"
                              KeyDown="CdInput_KeyDown"
-                             ToolTip="填 23:00 = 到那个钟点；填 45m = 45 分钟后；填 45 = 45 分钟（纯数字大于 23 按分钟算）" />
+                             ToolTip="时长可填 4:30、4.5 或 30s，时刻可填 23:00。纯数字 1–3 位按分钟，4 位按时刻。" />
+                    </DockPanel>
 
                     <StackPanel Grid.Row="1" Margin="0,5,0,0" Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="CdPrimary" Style="{StaticResource MiniBtn}" Background="#385DCAA5"

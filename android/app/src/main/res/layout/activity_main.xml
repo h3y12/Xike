@@ -218,6 +218,25 @@
                             tools:text="到 23:45 结束" />
                     </LinearLayout>
 
+                    <RadioGroup
+                        android:id="@+id/cdModes"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <RadioButton
+                            android:id="@+id/cdDuration"
+                            android:textColor="@color/text_primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/cd_duration" />
+                        <RadioButton
+                            android:id="@+id/cdClock"
+                            android:textColor="@color/text_primary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="18dp"
+                            android:text="@string/cd_clock" />
+                    </RadioGroup>
                     <androidx.appcompat.widget.AppCompatEditText
                         android:textColor="@color/text_primary"
                         android:textColorHint="@color/text_secondary"
