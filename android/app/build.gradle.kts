@@ -48,8 +48,8 @@ android {
         applicationId = "com.hzy.timeguard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.3.4"
+        versionCode = 30
+        versionName = "1.3.6"
     }
 
     signingConfigs {
@@ -88,6 +88,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true

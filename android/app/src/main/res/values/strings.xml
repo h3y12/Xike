@@ -178,4 +178,10 @@
     <string name="alarm_pick_time">选择时间</string>
     <string name="alarm_time_format">24 小时制，可输入 1315 或 13:15</string>
     <string name="alarm_time_invalid">请填写有效时间，如 1315 或 13:15</string>
+    <string name="check_update">检查更新</string>
+    <string name="checking_update">正在检查…</string>
+    <string name="update_failed">检查失败，请检查网络或稍后再试</string>
+    <string name="update_current">已是最新版本</string>
+    <string name="update_browser_failed">无法打开下载链接，请检查浏览器设置</string>
+    <string name="update_found">发现新版 %1$s，正在打开浏览器下载</string>
 </resources>

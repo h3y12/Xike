@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class MainSectionsTest {
     private val app get() = RuntimeEnvironment.getApplication()
-    private val contentIds = listOf(R.id.sectionUsageContent, R.id.sectionCountdownContent,
+    private val contentIds = listOf(R.id.sectionUsageContent, R.id.sectionCountdownContent, R.id.sectionSedentaryContent,
         R.id.sectionAlarmContent, R.id.sectionScheduleContent, R.id.sectionRateContent,
         R.id.sectionTextContent, R.id.sectionLookContent)
 

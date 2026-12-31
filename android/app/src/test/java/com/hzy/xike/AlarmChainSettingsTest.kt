@@ -266,7 +266,8 @@ class AlarmChainSettingsTest {
         try {
             val version = controller.get().findViewById<android.widget.TextView>(R.id.tvAppVersion)
             assertEquals(android.view.View.VISIBLE, version.visibility)
-            assertEquals("版本 1.3.0（24）", version.text.toString())
+            val expected = controller.get().getString(R.string.app_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+            assertEquals(expected, version.text.toString())
         } finally { controller.pause().stop().destroy() }
     }
 

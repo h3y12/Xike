@@ -31,7 +31,7 @@ class AlarmIntegrationTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val players = mutableListOf<ShadowMediaPlayer>()
     @Before fun setup() {
-        app.getSharedPreferences("xike", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences(AppConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         shadowOf(app).grantPermissions(app.packageName + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", "android.permission.VIBRATE", "android.permission.WAKE_LOCK", "android.permission.POST_NOTIFICATIONS")
         ShadowSettings.setCanDrawOverlays(true)
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
@@ -217,7 +217,7 @@ class AlarmIntegrationTest {
 
     @Test fun chainMembersIncludingTheLastCannotBeSnoozedFromAnySurface() {
         for ((count, daily) in listOf(3 to true, 1 to true, 3 to false, 1 to false)) {
-            app.getSharedPreferences("xike", Context.MODE_PRIVATE).edit().clear().commit()
+            app.getSharedPreferences(AppConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
             val now = LocalDateTime.now().withSecond(0).withNano(0)
             val book = AlarmBook()
             val members = book.addChain(AlarmChainSpec(startAt = now.toLocalTime(), count = count, intervalMinutes = 5, daily = daily), "连锁", "chain")

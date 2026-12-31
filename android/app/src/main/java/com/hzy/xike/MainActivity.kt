@@ -100,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         val packageInfo = packageManager.getPackageInfo(packageName, 0)
         val versionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)
+        b.btnCheckUpdate.setOnClickListener { checkUpdate(packageInfo.versionName.orEmpty()) }
         b.tvAppVersion.text = getString(R.string.app_version, packageInfo.versionName.orEmpty(), versionCode)
 
         cfg = AppConfig(this)
@@ -772,6 +773,46 @@ class MainActivity : AppCompatActivity() {
             initial.minute,
             true,
         ).show()
+    }
+
+    private var updateTask: Thread? = null
+
+    private fun checkUpdate(current: String) {
+        if (updateTask != null) return
+        b.btnCheckUpdate.isEnabled = false
+        b.btnCheckUpdate.setText(R.string.checking_update)
+        updateTask = kotlin.concurrent.thread(start = false, name = "Xike-update") {
+            val worker = Thread.currentThread()
+            val result = runCatching { AndroidUpdate.check(current, AndroidUpdate::fetch) }
+            runOnUiThread {
+                if (updateTask !== worker) return@runOnUiThread
+                resetUpdateButton()
+                val version = result.getOrNull()
+                when {
+                    result.isFailure -> toast(getString(R.string.update_failed))
+                    version == null -> toast(getString(R.string.update_current))
+                    else -> {
+                        val url = Uri.parse(AndroidUpdate.apkUrl(version))
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                            .onSuccess { toast(getString(R.string.update_found, version)) }
+                            .onFailure { toast(getString(R.string.update_browser_failed)) }
+                    }
+                }
+            }
+        }
+        updateTask?.start()
+    }
+
+    private fun resetUpdateButton() {
+        updateTask = null
+        b.btnCheckUpdate.isEnabled = true
+        b.btnCheckUpdate.setText(R.string.check_update)
+    }
+
+    override fun onStop() {
+        updateTask?.interrupt()
+        resetUpdateButton()
+        super.onStop()
     }
 
     private fun toast(msg: String) {

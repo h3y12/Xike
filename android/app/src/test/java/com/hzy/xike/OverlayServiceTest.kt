@@ -23,7 +23,7 @@ class OverlayServiceTest {
     @Test @Config(sdk = [35])
     fun throughOpacityIsAppliedToTheActualWindowAcrossRefreshAndToggle() {
         val app = RuntimeEnvironment.getApplication()
-        app.getSharedPreferences("xike", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences(AppConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         ShadowSettings.setCanDrawOverlays(true)
         val cfg = AppConfig(app)
         cfg.opacity = 0.95f
@@ -55,7 +55,7 @@ class OverlayServiceTest {
 
     @Test fun restoredOverlayAndRotationRemainVisibleWithoutChangingCardSize() {
         val app = RuntimeEnvironment.getApplication()
-        app.getSharedPreferences("xike", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences(AppConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         ShadowSettings.setCanDrawOverlays(true)
         RuntimeEnvironment.setQualifiers("w640dp-h360dp-land")
         @Suppress("DEPRECATION")

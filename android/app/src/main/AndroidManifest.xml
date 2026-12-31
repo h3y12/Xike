@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- 悬浮窗：需要用户在系统设置里手动授予「显示在其他应用上层」 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- 前台服务：让悬浮窗进程不被系统随时回收 -->

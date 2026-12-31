@@ -72,6 +72,7 @@ jobs:
         with:
           name: android-test-and-lint-reports
           path: |
+            android/app/build/test-results/testDebugUnitTest/*.xml
             android/app/build/reports/tests/
             android/app/build/reports/lint-results-release.*
           retention-days: 7

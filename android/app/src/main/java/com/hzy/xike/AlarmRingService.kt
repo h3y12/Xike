@@ -52,9 +52,6 @@ class AlarmRingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // System wake-up starts a foreground service; promote it before opening the audio file.
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(ringer.current, intent?.action == ACTION_COUNTDOWN),
-            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
         when (intent?.action) {
             ACTION_FIRE -> acceptDelivery(intent)
             ACTION_COUNTDOWN -> CountdownScheduler.consume(this, intent, LocalDateTime.now())?.let {
@@ -71,6 +68,9 @@ class AlarmRingService : Service() {
                 }
             }
         }
+        // Validate the delivery before exposing lock-screen controls, but promote before playback.
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(ringer.current),
+            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
         syncRing()
         handler.removeCallbacks(ticker)
         if (ringer.isRinging) handler.post(ticker)
@@ -124,7 +124,7 @@ class AlarmRingService : Service() {
 
     private fun refreshPresentation() { ringOverlay.sync(current, ringScreenVisible) }
 
-    private fun notification(state: RingingState?, incomingAlarm: Boolean = false): Notification {
+    private fun notification(state: RingingState?): Notification {
         val open = PendingIntent.getActivity(this, 102, Intent(this, AlarmRingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun action(action: String, code: Int) = PendingIntent.getService(this, code,
@@ -146,7 +146,7 @@ class AlarmRingService : Service() {
                 else if (state.alarm.canSnooze) "响铃中 · 可点「停止响铃」或「稍后提醒」"
                 else if (state.alarm.id.startsWith("countdown:")) "倒计时结束 · 可直接停止响铃"
                 else "连锁闹钟 · 停止当前响铃，后续按原定时间提醒"))
-            .setFullScreenIntent(if (state != null || incomingAlarm) open else null, state != null || incomingAlarm)
+            .setFullScreenIntent(if (state != null) open else null, state != null)
             .addAction(0, getString(R.string.btn_alarm_dismiss), action(ACTION_DISMISS, 103))
         if (state?.alarm?.canSnooze == true) {
             builder.addAction(0, getString(R.string.btn_alarm_snooze), action(ACTION_SNOOZE, 104))

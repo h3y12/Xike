@@ -25,7 +25,7 @@ class AlarmAudioTest {
     private val players = mutableListOf<ShadowMediaPlayer>()
 
     @Before fun setup() {
-        app.getSharedPreferences("xike", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences(com.hzy.xike.core.AppConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         shadowOf(app).grantPermissions(app.packageName + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", "android.permission.WAKE_LOCK")
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(2000, 0) }
         ShadowMediaPlayer.setCreateListener { _, shadow -> players += shadow }
